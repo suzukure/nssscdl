@@ -22,15 +22,9 @@ TRIGGER_PATTERNS = (
     "docs/30_operations/ai-development-workflow.md",
 )
 
-# #695 checkpoint at 275f4ba: exact 68-fixture primary inventory.
+# #1180 retirement: exact 52-fixture primary inventory.
 # Names are literal; selection never infers registration from filename prefixes.
 BASELINE = {
-    "product-npm": (
-        "npm-filesystem-sources", "npm-initial-lock", "npm-lifecycle-scripts",
-        "npm-locked-preparation", "npm-network-sources", "npm-offline-ci",
-        "npm-registry-boundary", "npm-registry-lock", "prepare-product-npm",
-        "product-npm-bootstrap", "product-npm-orchestrator",
-    ),
     "resume-human-pause": (
         "ai-resume-review-consumer-workflow", "ai-resume-review-producer",
         "build-ai-resume-github-context", "build-ai-resume-prepare-context",
@@ -62,29 +56,19 @@ BASELINE = {
         "summarize-deepinfra-usage",
     ),
     "ai-developer-codex": (
-        "ai-developer-branch-freshness", "ai-developer-diff-guard",
-        "ai-developer-workflow", "codex-network-boundary", "codex-node-hardening",
-        "consume-ai-resume-develop", "evaluate-codex-diff-gate",
+        "ai-developer-workflow", "evaluate-codex-diff-gate",
     ),
     "failure-evidence": ("failure-evidence-collector", "failure-evidence-packet"),
     "common": ("ai-entry-gate-metadata", "ai-workflow"),
 }
 BASELINE_COUNTS = {
-    "product-npm": 11, "resume-human-pause": 26, "claude": 11, "deepinfra": 9,
-    "ai-developer-codex": 7, "failure-evidence": 2, "common": 2,
+    "resume-human-pause": 26, "claude": 11, "deepinfra": 9,
+    "ai-developer-codex": 2, "failure-evidence": 2, "common": 2,
 }
 # Explicit extensions: #692 / #684, selector, #701 common guard, and #756 shard planner.
 EXTENSIONS = {
     "resume-human-pause": ("prepare-ai-resume-handoff", "inspect-ai-handoff-ownership",
                            "consume-ai-resume-handoff"),
-    "product-npm": ("product-npm-bootstrap-preparation", "product-npm-post-workload",
-                    "product-npm-production-session", "product-runtime-staging", "trusted-runtime-supply",
-                    "trusted-main-npm-bootstrap"),
-    "ai-developer-codex": ("select-codex-issue-model", "extract-codex-exec-usage",
-                           "supervise-codex-exec-stream", "validate-codex-usage-identity",
-                           "validate-codex-usage-stream", "build-codex-usage-evidence",
-                           "systemd-transient-lifecycle", "select-codex-usage-journal",
-                           "collect-codex-usage-evidence", "extract-codex-rollout-usage"),
     "common": ("select-ai-workflow-fixtures", "production-unreachable", "plan-ai-workflow-shards"),
 }
 INVENTORY = {
@@ -106,41 +90,7 @@ PATH_SUITES = (
     (SCRIPTS + "deepinfra-review-benchmark.py", ("deepinfra",)),
     (SCRIPTS + "deepinfra-usage-ledger.py", ("deepinfra",)),
     (SCRIPTS + "summarize-deepinfra-usage.py", ("deepinfra",)),
-    (SCRIPTS + "prepare-product-npm.py", ("product-npm",)),
-    (SCRIPTS + "product-npm-orchestrator.py", ("product-npm",)),
-    (SCRIPTS + "product-npm-session-runtime.py", ("product-npm",)),
-    (SCRIPTS + "product-npm-session-probe.js", ("product-npm",)),
-    (SCRIPTS + "product-runtime-staging.py", ("product-npm",)),
-    (SCRIPTS + "trusted-runtime-supply.py", ("product-npm",)),
-    (SCRIPTS + "trusted-main-runtime-supply-proof.py", ("product-npm",)),
-    (SCRIPTS + "npm-locked-preparation.py", ("product-npm",)),
-    (SCRIPTS + "npm-registry-proxy.py", ("product-npm",)),
-    (SCRIPTS + "npm-registry-boundary-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-network-source-probe.py", ("product-npm",)),
-    (SCRIPTS + "npm-filesystem-boundary-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-filesystem-source-probe.js", ("product-npm",)),
-    (SCRIPTS + "npm-lifecycle-boundary-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-lifecycle-script-probe.js", ("product-npm",)),
-    (SCRIPTS + "npm-initial-lock-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-initial-lock-probe.js", ("product-npm",)),
-    (SCRIPTS + "npm-registry-lock-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-registry-lock-probe.js", ("product-npm",)),
-    (SCRIPTS + "npm-registry-lock-adapter.js", ("product-npm",)),
-    (SCRIPTS + "npm-offline-ci-runtime.py", ("product-npm",)),
-    (SCRIPTS + "npm-offline-ci-probe.js", ("product-npm",)),
     (SCRIPTS + "evaluate-codex-diff-gate.sh", ("ai-developer-codex", "claude")),
-    (SCRIPTS + "classify-ai-developer-decision-marker.sh", ("ai-developer-codex",)),
-    (SCRIPTS + "select-codex-issue-model.py", ("ai-developer-codex",)),
-    (SCRIPTS + "extract-codex-rollout-usage.py", ("ai-developer-codex",)),
-    (SCRIPTS + "extract-codex-exec-usage.py", ("ai-developer-codex",)),
-    (SCRIPTS + "supervise-codex-exec-stream.py", ("ai-developer-codex",)),
-    (SCRIPTS + "validate-codex-usage-identity.py", ("ai-developer-codex",)),
-    (SCRIPTS + "validate-codex-usage-stream.py", ("ai-developer-codex",)),
-    (SCRIPTS + "build-codex-usage-evidence.py", ("ai-developer-codex",)),
-    (SCRIPTS + "systemd-transient-lifecycle.py", ("ai-developer-codex",)),
-    (SCRIPTS + "select-codex-usage-journal.py", ("ai-developer-codex",)),
-    (SCRIPTS + "collect-codex-usage-evidence.py", ("ai-developer-codex",)),
-    (SCRIPTS + "codex-issue-model-policy.json", ("ai-developer-codex",)),
     (SCRIPTS + "parse-ai-resume-command.sh", ("resume-human-pause",)),
     (SCRIPTS + "prepare-ai-resume-handoff.sh", ("resume-human-pause",)),
     (SCRIPTS + "inspect-ai-handoff-ownership.sh", ("resume-human-pause",)),
@@ -149,7 +99,6 @@ PATH_SUITES = (
     (SCRIPTS + "classify-claude-review-risk.sh", ("claude",)),
     (SCRIPTS + "classify-claude-review-execution.sh", ("claude",)),
     (SCRIPTS + "build-review-context.sh", ("claude", "ai-developer-codex")),
-    (SCRIPTS + "codex-network-boundary.py", ("ai-developer-codex", "product-npm")),
     (SCRIPTS + "build-development-context.py", ("ai-developer-codex", "failure-evidence")),
     # Shared pause source/contract is consumed by developer and Claude workflows.
     *((SCRIPTS + name + ".sh", ("resume-human-pause", "ai-developer-codex", "claude"))
@@ -161,10 +110,10 @@ PATH_SUITES = (
           "format-human-pause-notification", "notify-human",
       )),
     # Regression caller executes this policy from the trusted event base commit.
-    # Product npm and failure-evidence dormant guards scan every workflow too.
+    # Failure-evidence dormant guards scan every workflow too.
     (".github/workflows/claude-review.yml",
      ("claude", "resume-human-pause", "deepinfra", "ai-developer-codex",
-      "product-npm", "failure-evidence")),
+      "failure-evidence")),
 )
 FULL_PATHS = frozenset((SELF, SELF_TEST, ".github/workflows/ai-workflow-regression.yml"))
 

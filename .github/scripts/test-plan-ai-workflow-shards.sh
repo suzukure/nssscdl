@@ -22,8 +22,34 @@ source = repo / prefix / 'plan-ai-workflow-shards.py'
 spec = importlib.util.spec_from_file_location('planner', source)
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+
 actual = sorted(prefix + path.name for path in (repo / prefix).glob('test-*.sh'))
-consumer_checkpoint = [path for path in actual if path != prefix + 'test-consume-ai-resume-handoff.sh']
+
+# Historical synthetic inventory, independent of the live fixture set.
+historical = sorted(
+    [prefix + name for name in (
+        'test-product-npm-production-session.sh',
+        'test-npm-network-sources.sh',
+        'test-product-npm-bootstrap-preparation.sh',
+        'test-npm-offline-ci.sh',
+        'test-npm-registry-lock.sh',
+        'test-plan-ai-workflow-shards.sh',
+        'test-validate-codex-usage-identity.sh',
+        'test-validate-codex-usage-stream.sh',
+        'test-build-codex-usage-evidence.sh',
+        'test-systemd-transient-lifecycle.sh',
+        'test-select-codex-usage-journal.sh',
+        'test-trusted-main-npm-bootstrap.sh',
+        'test-collect-codex-usage-evidence.sh',
+        'test-extract-codex-rollout-usage.sh',
+        'test-prepare-ai-resume-handoff.sh',
+        'test-inspect-ai-handoff-ownership.sh',
+        'test-consume-ai-resume-handoff.sh',
+    )]
+    + [prefix + f'test-historical-{i:02d}.sh' for i in range(1, 74)]
+)
+
+consumer_checkpoint = [path for path in historical if path != prefix + 'test-consume-ai-resume-handoff.sh']
 prepared_checkpoint = [path for path in consumer_checkpoint if path not in (
     prefix + 'test-prepare-ai-resume-handoff.sh',
     prefix + 'test-inspect-ai-handoff-ownership.sh')]
@@ -38,9 +64,11 @@ checkpoint = [path for path in identity_inventory if path != prefix + 'test-vali
 previous = [path for path in checkpoint if path != prefix + 'test-plan-ai-workflow-shards.sh']
 assert len(previous) == 78 and len(checkpoint) == 79 and len(identity_inventory) == 80
 assert len(stream_inventory) == 81 and len(checkpoint_783) == 82 and len(checkpoint_789) == 83 and len(checkpoint_792) == 84
-assert len(checkpoint_796) == 85 and len(checkpoint_1061) == 86 and len(prepared_checkpoint) == 87 and len(consumer_checkpoint) == 89 and len(actual) == 90
-assert set(planner.RUNTIME_HINTS) <= set(actual), 'runtime hint absent from current inventory'
-
+assert len(checkpoint_796) == 85 and len(checkpoint_1061) == 86 and len(prepared_checkpoint) == 87 and len(consumer_checkpoint) == 89 and len(historical) == 90
+assert len(set(historical)) == 90
+assert len(actual) == 58
+assert set(planner.RUNTIME_HINTS) <= set(historical)
+assert not set(planner.RUNTIME_HINTS) & set(actual)
 
 def encode(paths):
     return b''.join(path.encode('utf-8') + b'\0' for path in paths)
@@ -72,9 +100,8 @@ def rejected(data):
     else:
         raise AssertionError('invalid input/assignment accepted')
 
-
-# Preserve the #756 / #780 / #781 / #782 inventory proofs alongside the current full inventory.
-for paths in (previous, checkpoint, identity_inventory, stream_inventory, checkpoint_783, checkpoint_789, checkpoint_792, checkpoint_796, checkpoint_1061, prepared_checkpoint, consumer_checkpoint, actual):
+# Preserve the historical synthetic inventory proofs.
+for paths in (previous, checkpoint, identity_inventory, stream_inventory, checkpoint_783, checkpoint_789, checkpoint_792, checkpoint_796, checkpoint_1061, prepared_checkpoint, consumer_checkpoint, historical):
     result = planner.plan(encode(paths))
     a, b = coverage(result, paths)
     for reordered in (paths[::-1], paths[::2] + paths[1::2], paths[1:] + paths[:1]):
@@ -92,6 +119,13 @@ for paths in (previous, checkpoint, identity_inventory, stream_inventory, checkp
     }
     totals = [sum(observed.get(path, 3.0) for path in shard) for shard in (a, b)]
     assert max(totals) / sum(totals) < 0.55, totals
+
+# Validate the live inventory independently of historical runtime hints.
+result = planner.plan(encode(actual))
+a, b = coverage(result, actual)
+assert len(a) == len(b) == 29
+for reordered in (actual[::-1], actual[::2] + actual[1::2], actual[1:] + actual[:1]):
+    assert planner.plan(encode(reordered)) == result
 
 small = [prefix + 'test-' + name + '.sh' for name in ('a', 'b', 'c', 'd')]
 equal = planner.plan(encode(small))
@@ -213,5 +247,5 @@ for path, text in (('.github/workflows/ai-workflow-regression.yml', 'python3 ' +
         pass
     else:
         raise AssertionError('production planner caller accepted')
-print('AI workflow shard planner: 78/79/80/81/82/83/84/85/86/87/89/90 inventory, hints, exact coverage, balance, canonical, fail-closed, caller boundary PASS')
+print('AI workflow shard planner: historical synthetic 78/79/80/81/82/83/84/85/86/87/89/90 and actual 58 inventory, hints, exact coverage, balance, canonical, fail-closed, caller boundary PASS')
 PY
