@@ -5,8 +5,6 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 python3 -B - "$repo_root" <<'PY'
 import ast
 import hashlib
-import json
-from functools import lru_cache
 from pathlib import Path
 import stat
 import subprocess
@@ -40,9 +38,8 @@ trusted_proof = 'trusted-main-runtime-supply-proof.py'
 trusted_workflow = workflows + 'trusted-main-runtime-supply-proof.yml'
 bootstrap_entry = 'trusted-main-npm-bootstrap.py'
 bootstrap_workflow = workflows + 'trusted-main-npm-bootstrap.yml'
-# #792 admits only this reviewed secretless proof entry; AI wiring stays closed.
+# #792: preserve the exact dormant bootstrap helper; workflow wiring is retired.
 bootstrap_entry_hash = '03fc093e98065c456279ee163d69135625fb2988951faeb6dea2902836b40b36'
-bootstrap_workflow_hash = 'cb32ed26911426828744519836df667b5f81f0359c18d80f2d91ff4d00a15068'
 session_symbols = ('production_session', 'workload_session', '_WorkloadSession')
 # Compose the packet filename so the preserved legacy packet fixture's exact
 # reference scan does not mistake this test's own contract data for a caller.
@@ -135,39 +132,59 @@ def assert_declarative(path, text):
         assert_selector_dormant(tree)
         baseline = declaration(tree, 'BASELINE', ast.Dict)
         ast.literal_eval(baseline)  # No calls/expressions in the primary inventory.
+        extension = declaration(tree, 'EXTENSIONS', ast.Dict)
+        ast.literal_eval(extension)
+        assert 'product-npm' not in body, 'retired suite reference'
+    retired_literals = []
+    if is_fixture:
+        loops = [
+            n for n in tree.body
+            if isinstance(n, ast.For)
+            and ast.unparse(n.target) == 'name'
+            and isinstance(n.iter, ast.Tuple)
+            and any(isinstance(v, ast.Constant)
+                    and v.value == 'prepare-product-npm.py'
+                    for v in n.iter.elts)
+        ]
+        assert len(loops) == 1, 'missing/duplicate retired path loop'
+        loop = loops[0]
+        assert not loop.orelse
+        expected_body = ast.parse(
+            "full(encode([prefix + name]), 'unmapped_path')\n"
+            "full(encode([prefix + name, prefix + 'deepinfra-usage-ledger.py']), 'unmapped_path')"
+        ).body
+        assert ast.dump(ast.Module(body=loop.body, type_ignores=[])) == ast.dump(
+            ast.Module(body=expected_body, type_ignores=[]))
+        assert all(isinstance(n, ast.Constant) and isinstance(n.value, str)
+                   for n in loop.iter.elts)
+        retired_literals = loop.iter.elts
+        assert len({n.value for n in retired_literals}) == len(retired_literals)
+
     for needle, filename, suite, baseline_name in contracts:
-        allowed = []
+        if filename != packet:
+            allowed = [
+                n for n in retired_literals
+                if n.value == filename
+            ]
+            if is_fixture and filename != product + '.py':
+                assert len(allowed) == 1, (
+                    'missing retired path literal', filename)
+            assert filename.rsplit('.', 1)[0].encode() not in mask_literals(body, allowed), (
+                'retired selector reference', path, filename)
+            continue
+
         expected = ast.parse(
             f'({filename!r}, {{{suite!r}}})' if is_fixture else
             f'(SCRIPTS + {filename!r}, ({suite!r},))', mode='eval').body
         matches = [row for row in rows.elts if ast.dump(row) == ast.dump(expected)]
-        assert len(matches) == (0 if is_fixture and baseline_name else 1), (
+        assert len(matches) == 1, (
             'missing/duplicate mapping literal', path, suite)
-        for row in matches:
-            allowed.extend(n for n in ast.walk(row)
-                           if isinstance(n, ast.Constant) and n.value == filename)
-        if filename in (model_selector, rollout_usage, exec_usage, stream_supervisor, usage_identity, usage_stream, usage_evidence, usage_journal, usage_collector) and not is_fixture:
-            # Exact fixture registration is data, never an executable reference.
-            extension = declaration(tree, 'EXTENSIONS', ast.Dict)
-            ast.literal_eval(extension)
-            values = [v for k, v in zip(extension.keys, extension.values)
-                      if isinstance(k, ast.Constant) and k.value == suite]
-            assert len(values) == 1 and isinstance(values[0], ast.Tuple)
-            names = [n for n in values[0].elts
-                     if isinstance(n, ast.Constant) and n.value == filename[:-3]]
-            assert len(names) == 1, 'missing/duplicate dormant fixture extension'
-            allowed.extend(names)
-        if baseline is not None and baseline_name:
-            values = [v for k, v in zip(baseline.keys, baseline.values)
-                      if isinstance(k, ast.Constant) and k.value == suite]
-            assert len(values) == 1 and isinstance(values[0], ast.Tuple)
-            names = [n for n in values[0].elts
-                     if isinstance(n, ast.Constant) and n.value == baseline_name]
-            assert len(names) == 1, 'missing/duplicate primary inventory literal'
-            allowed.extend(names)
+        allowed = [
+            n for n in ast.walk(matches[0])
+            if isinstance(n, ast.Constant) and n.value == filename
+        ]
         assert needle.encode() not in mask_literals(body, allowed), (
             'non-inventory reference', path, suite)
-
 
 def is_test_fixture(path):
     # Only direct script test files have fixture status; directories, arbitrary
@@ -176,194 +193,28 @@ def is_test_fixture(path):
     return (p.parent.as_posix() == scripts.rstrip('/')
             and p.name.startswith('test-') and p.suffix in ('.sh', '.py'))
 
-
-@lru_cache(maxsize=32)
-def mask_trusted_model_callers(text):
-    # Closed exception for #759: exact reviewed caller bytes, metadata and gates.
-    # Changing this digest requires reviewing the caller and its runtime fixture.
-    value = yaml.safe_load(text)
-    node = yaml.compose(text)
-    def child(mapping, key):
-        matches = [v for k, v in mapping.value if k.value == key]
-        assert len(matches) == 1
-        return matches[0]
-    masked = text.splitlines(keepends=True)
-    jobs = child(node, 'jobs')
-    followup_gate = ("steps.verify-reviewer.outputs.trusted == 'true' && "
-                    "steps.followup-gate.outputs.continue == 'true' && "
-                    "steps.followup-checkout.outputs.continue == 'true'")
-    for job, digest in (
-            ('develop-from-issue', 'e526cfaca0742f923a5b528463c8123ffc26a8d27727ef5c90e6e65f105c04ea'),
-            ('respond-to-claude', 'fbbfa579a33e6561c6ecbcb1835ec04c2ab48e031dbed437773886bbb757294c')):
-        steps = value['jobs'][job]['steps']
-        matches = [(i, step) for i, step in enumerate(steps) if step.get('id') == 'codex_model']
-        assert len(matches) == 1, 'missing/duplicate trusted model caller'
-        index, step = matches[0]
-        env = {'NORMAL_MODEL': '${{ vars.CODEX_MODEL }}'}
-        expected = dict(name='Select trusted Codex Issue model', id='codex_model',
-                        shell='bash', env=env, run=step['run'])
-        if job == 'develop-from-issue':
-            env.update(BASE_SHA='${{ steps.issue_context.outputs.base_sha }}',
-                ISSUE_NUMBER="${{ github.event_name == 'repository_dispatch' && steps.resume-gate.outputs.issue_number || github.event.issue.number }}")
-            assert any(s.get('id') == 'issue_context' for s in steps[:index])
-        else:
-            env.update(BASE_SHA='${{ github.event.pull_request.base.sha }}',
-                       HEAD_REF='${{ github.event.pull_request.head.ref }}')
-            expected['if'] = followup_gate
-            assert any(s.get('id') == 'followup-checkout' for s in steps[:index])
-        assert step == expected, 'untrusted model caller metadata'
-        assert hashlib.sha256(step['run'].encode()).hexdigest() == digest, 'untrusted model caller bytes'
-        assert index < next(i for i, s in enumerate(steps) if s.get('id') == 'codex')
-        step_node = child(child(jobs, job), 'steps').value[index]
-        assert len({k.value for k, _ in step_node.value}) == len(step_node.value)
-        env_node = child(step_node, 'env')
-        assert len({k.value for k, _ in env_node.value}) == len(env_node.value)
-        assert not any(isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
-                       and step_node.start_mark.index <= token.start_mark.index < step_node.end_mark.index
-                       for token in yaml.scan(text)), 'model caller alias/anchor escape'
-        for line in range(step_node.start_mark.line, step_node.end_mark.line):
-            masked[line] = '\n'
-    return ''.join(masked)
-
-
-@lru_cache(maxsize=32)
-def mask_trusted_stream_callers(text):
-    # #772 admits only the reviewed producer steps, including env/gates/timeout.
-    # No filename-wide exception; mutations require caller fixture review.
-    value = yaml.safe_load(text)
-    node = yaml.compose(text)
-    def child(mapping, key):
-        matches = [v for k, v in mapping.value if k.value == key]
-        assert len(matches) == 1
-        return matches[0]
-    masked = text.splitlines(keepends=True)
-    jobs = child(node, 'jobs')
-    for job, digest in (
-            ('develop-from-issue', '6f9d09c2576a4b922747d1925f56aab4fb5a9df5de401b2119f74f8f7c448e59'),
-            ('respond-to-claude', '0be20d47722cae3db396eef15ae27574c40690a81044a5010d0d3c5e76c1cc2a')):
-        steps = value['jobs'][job]['steps']
-        matches = [(i, step) for i, step in enumerate(steps) if step.get('id') == 'codex']
-        assert len(matches) == 1, 'missing/duplicate stream producer'
-        index, step = matches[0]
-        assert hashlib.sha256(json.dumps(step, sort_keys=True).encode()).hexdigest() == digest, (
-            'untrusted stream producer bytes/metadata', job)
-        step_node = child(child(jobs, job), 'steps').value[index]
-        for mapping in (step_node, child(step_node, 'env')):
-            assert len({k.value for k, _ in mapping.value}) == len(mapping.value)
-        assert not any(isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
-                       and step_node.start_mark.index <= token.start_mark.index < step_node.end_mark.index
-                       for token in yaml.scan(text)), 'stream producer alias/anchor escape'
-        for line in range(step_node.start_mark.line, step_node.end_mark.line):
-            masked[line] = '\n'
-    return ''.join(masked)
-
-
-@lru_cache(maxsize=32)
-def mask_trusted_usage_callers(text, masked_text=None):
-    # #797 / #798 admit exact Issue-origin and follow-up steps only. Unknown
-    # arbitrary loaders and copied callers remain closed; review runtime proof
-    # with any change to these source/metadata digests.
-    value, node = yaml.safe_load(text), yaml.compose(text)
-    def child(mapping, key):
-        matches = [v for k, v in mapping.value if k.value == key]
-        assert len(matches) == 1
-        return matches[0]
-    masked = (text if masked_text is None else masked_text).splitlines(keepends=True)
-    callers = {
-        'develop-from-issue': (
-            ('Prepare branch and Issue context', 'ac930bd3c8d2d107d1fc2201b96cf7366504f49de33a5eff02035b90b0b1c1c4'),
-            ('Collect trusted Codex Issue usage evidence', 'bfc251027d66840b06728ff7a6120f1a763e8482a21586641bdfa90666009b80'),
-            ('Upload sanitized Codex Issue usage evidence', '9caaa0bf306eb6f44d03c7db3f1b74e5eaf30c8f0f42ed1ec6b3cfc7bd809c4d'),
-            ('Report Codex Issue usage evidence persistence', '980b17711d9035000aa47a6a26877271a8689b67c278f859bd43f2a87f511742')),
-        'respond-to-claude': (
-            ('Build review context', '84a21eb7b080f6af2ceba93dbe66a4b4e9aaf3744dee2e4ed64fe490940db215'),
-            ('Collect trusted Codex follow-up usage evidence', '1e598e0c183afca27c0d0be387a024892b121c3da088a2f83d459458ee18a00e'),
-            ('Upload sanitized Codex follow-up usage evidence', '83bc5408c29d042c51bd23128fb1829a107f00806f6f2278034fe61e3a29c355'),
-            ('Report Codex follow-up usage evidence persistence', 'c8b4d3645fc50ad57ec93032c1f827b1946ea79660d5f19ce1764485883dec6e'),
-        ),
-    }
-    for job, approved in callers.items():
-        steps = value['jobs'][job]['steps']
-        nodes = child(child(child(node, 'jobs'), job), 'steps').value
-        for name, digest in approved:
-            matches = [(i, s) for i, s in enumerate(steps) if s.get('name') == name]
-            assert len(matches) == 1, 'missing/duplicate usage caller'
-            index, step = matches[0]
-            assert hashlib.sha256(json.dumps(step, sort_keys=True).encode()).hexdigest() == digest, (
-                'untrusted usage caller bytes/metadata', name)
-            step_node = nodes[index]
-            mappings = [step_node] + [v for k, v in step_node.value if k.value in ('env', 'with')]
-            for mapping in mappings:
-                assert len({k.value for k, _ in mapping.value}) == len(mapping.value)
-            assert not any(isinstance(token, (yaml.tokens.AnchorToken, yaml.tokens.AliasToken))
-                           and step_node.start_mark.index <= token.start_mark.index < step_node.end_mark.index
-                           for token in yaml.scan(text)), 'usage caller alias/anchor escape'
-            for line in range(step_node.start_mark.line, step_node.end_mark.line):
-                masked[line] = '\n'
-    return ''.join(masked)
-
-
 def assert_unreachable(sources):
     # Parse source text only. Never import selector, builder, collector or npm.
     for path in (selector_path, selector_fixture):
         assert_declarative(path, sources[path])
     for path, text in sources.items():
-        if path == bootstrap_workflow:
-            assert hashlib.sha256(text.encode()).hexdigest() == bootstrap_workflow_hash
-            continue  # Exact dispatch gate, trusted checkout and success-only upload.
+        assert path != bootstrap_workflow, 'retired bootstrap workflow restored'
         if path == scripts + bootstrap_entry:
             assert hashlib.sha256(text.encode()).hexdigest() == bootstrap_entry_hash
-            continue  # Exact prepare/bootstrap/verify caller, no AI session consumer.
+            continue  # Exact dormant bootstrap implementation.
         if not is_test_fixture(path):
-            bootstrap_text = text
-            if path == selector_path:
-                extension = declaration(ast.parse(text), 'EXTENSIONS', ast.Dict)
-                literals = [n for n in ast.walk(extension) if isinstance(n, ast.Constant)
-                            and n.value == bootstrap_entry[:-3]]
-                assert len(literals) == 1
-                bootstrap_text = mask_literals(text, literals).decode()
-            assert bootstrap_entry[:-3] not in bootstrap_text, ('unknown bootstrap entry caller', path)
+            assert bootstrap_entry[:-3] not in text, (
+                'retired bootstrap entry connection', path)
         if path.startswith(workflows):
-            model_text = mask_trusted_model_callers(text) if path == workflows + 'ai-developer.yml' else text
-            assert model_selector[:-3] not in model_text and model_policy not in model_text, (
-                'unknown model selection production connection', path)
-            stream_text = mask_trusted_stream_callers(text) if path == workflows + 'ai-developer.yml' else text
-            usage_text = mask_trusted_usage_callers(text) if path == workflows + 'ai-developer.yml' else text
-            if path == workflows + 'ai-developer.yml':
-                stream_text = mask_trusted_usage_callers(text, stream_text)
-            assert rollout_usage[:-3] not in text and 'codex-rollout-usage' not in text, (
+            assert path != trusted_workflow, 'retired proof workflow restored'
+            for needle, filename, _, _ in contracts:
+                marker = needle if filename == packet else filename.rsplit('.', 1)[0]
+                assert marker not in text, (
+                    'production workflow connection', path, filename)
+            assert 'codex-rollout-usage' not in text, (
                 'rollout usage production connection', path)
-            assert exec_usage[:-3] not in stream_text, ('unknown exec usage production connection', path)
-            assert stream_supervisor[:-3] not in stream_text, ('unknown stream supervisor production connection', path)
-            assert usage_identity[:-3] not in usage_text, ('usage identity production connection', path)
-            assert usage_stream[:-3] not in usage_text, ('usage stream production connection', path)
-            assert usage_evidence[:-3] not in usage_text, ('usage evidence production connection', path)
-            assert usage_journal[:-3] not in usage_text, ('usage journal production connection', path)
-            assert usage_collector[:-3] not in usage_text, ('usage collector production connection', path)
-            if path == trusted_workflow:
-                value = yaml.safe_load(text)
-                assert value.get('on', value.get(True)) == {'workflow_dispatch': None}
-                assert value['permissions'] == {'contents': 'read'}
-                assert set(value['jobs']) == {'proof'}
-                steps = value['jobs']['proof']['steps']
-                assert len(steps) == 5 and 'Require exact trusted main source' == steps[0]['name']
-                assert steps[1]['with'] == {'ref': '${{ github.sha }}', 'persist-credentials': False}
-                assert steps[2]['with'] == {
-                    'codex-version': '0.159.3',
-                    'codex-home': '${{ runner.temp }}/runtime-supply-proof-home',
-                    'safety-strategy': 'unsafe', 'allow-users': '*'}
-                assert steps[3]['run'] == ('/usr/bin/env -i PATH="$PATH" PROOF_SHA="$PROOF_SHA" \\\n'
-                    '  /usr/bin/python3 -I .github/scripts/' + trusted_proof + ' --observe\n')
-                assert steps[4]['run'] == ('sudo -n /usr/bin/env -i PATH="$PATH" PROOF_SHA="$PROOF_SHA" \\\n'
-                    '  /usr/bin/python3 -I .github/scripts/' + trusted_proof + ' --prepare\n')
-                assert all(term not in text for term in ('secrets.', 'vars.', 'pull_request',
-                           product, packet, verifier, runtime_staging, runtime_supply, *session_symbols))
-                continue  # Only this closed proof entry; other workflow callers remain forbidden.
-            assert all(needle not in text for needle in (product, packet, verifier,
-                                                        session_runtime, session_probe, runtime_staging[:-3],
-                                                        *session_symbols)), (
-                'production workflow connection', path)
-            assert runtime_supply[:-3] not in text, ('supply production connection', path)
+            assert all(symbol not in text for symbol in (verifier, *session_symbols)), (
+                'production workflow symbol connection', path)
             assert supply_proof[:-3] not in text, ('removed proof workflow connection', path)
         elif path.startswith(scripts):
             if path in (selector_path, selector_fixture) or is_test_fixture(path):
@@ -452,8 +303,15 @@ def assert_unreachable(sources):
                 if needle == session_probe and path == scripts + session_runtime:
                     continue  # Exact dormant synthetic launcher; workflows remain forbidden.
                 assert needle not in text, ('unknown production caller', path, filename)
-                if filename in (runtime_staging, runtime_supply, supply_proof):
-                    assert filename[:-3] not in text, ('unknown extensionless runtime caller', path, filename)
+                if filename != packet:
+                    stem = filename.rsplit('.', 1)[0]
+                    checked = text.encode()
+                    if path == scripts + model_selector and filename == model_policy:
+                        schema = declaration(ast.parse(text), 'POLICY_SCHEMA', ast.Constant)
+                        assert schema.value == stem, 'unexpected policy schema'
+                        checked = mask_literals(text, [schema])
+                    assert stem.encode() not in checked, (
+                        'retired extensionless caller', path, filename)
 
 
 def snapshot():
@@ -500,11 +358,14 @@ for name in (session_runtime, session_probe, runtime_staging, runtime_supply, tr
     path = repo / scripts / name
     assert stat.S_ISREG(path.lstat().st_mode), 'invalid dormant source type'
     sources[scripts + name] = path.read_bytes().decode('utf-8', 'strict')
-assert stat.S_ISREG((repo / trusted_workflow).lstat().st_mode), 'invalid proof workflow type'
-sources[trusted_workflow] = (repo / trusted_workflow).read_text()
-for path in (scripts + bootstrap_entry, bootstrap_workflow):
-    assert stat.S_ISREG((repo / path).lstat().st_mode), 'invalid bootstrap source type'
-    sources[path] = (repo / path).read_text()
+for path in (trusted_workflow, bootstrap_workflow):
+    assert path not in sources, ('retired workflow tracked', path)
+    assert not (repo / path).exists(), ('retired workflow restored', path)
+    assert not (repo / path).is_symlink(), ('retired workflow symlink', path)
+
+path = scripts + bootstrap_entry
+assert stat.S_ISREG((repo / path).lstat().st_mode), 'invalid bootstrap source type'
+sources[path] = (repo / path).read_text()
 assert_unreachable(sources)
 print('production unreachable: current repository / exact selector literals passed')
 
@@ -521,102 +382,49 @@ def rejected(path, text):
     raise AssertionError(('unsafe reference accepted', path))
 
 
-for path in (scripts + bootstrap_entry, bootstrap_workflow):
-    rejected(path, sources[path] + '\n# caller drift\n')
-    rejected(path.replace('trusted-main-', 'copy-'), sources[path])
-for path in (workflows + 'ai-developer.yml', workflows + 'claude-review.yml',
-             scripts + 'unknown-caller.py'):
-    rejected(path, sources.get(path, '') + '\n' + bootstrap_entry + '\n')
+path = scripts + bootstrap_entry
+rejected(path, sources[path] + '\n# caller drift\n')
+rejected(path.replace('trusted-main-', 'copy-'), sources[path])
 
+# Retired workflows must never be restored, even without helper calls.
+for path in (trusted_workflow, bootstrap_workflow):
+    assert path not in sources
+    rejected(path, 'name: Retired workflow\n')
 
-for mutation in (
-        sources[trusted_workflow].replace('workflow_dispatch:', 'pull_request:'),
-        sources[trusted_workflow].replace('contents: read', 'contents: write'),
-        sources[trusted_workflow].replace('ref: ${{ github.sha }}', 'ref: ${{ github.event.pull_request.head.sha }}'),
-        sources[trusted_workflow].replace('persist-credentials: false', 'persist-credentials: true'),
-        sources[trusted_workflow].replace('--prepare', '--prepare --path /candidate'),
-        sources[trusted_workflow].replace('codex-version: 0.159.3', 'codex-version: latest')):
-    rejected(trusted_workflow, mutation)
+# Renaming the workflow or using an intermediate script is not an exception.
+for helper in (bootstrap_entry, trusted_proof):
+    for path in (workflows + 'ai-developer.yml',
+                 workflows + 'claude-review.yml',
+                 workflows + 'unknown-proof.yml',
+                 scripts + 'unknown-caller.py'):
+        rejected(path, sources.get(path, '') + '\n' + helper + '\n')
+
 
 
 # Mutate only in-memory snapshots; the actual repository is never written.
-model_workflow = workflows + 'ai-developer.yml'
-original_model_workflow = sources[model_workflow]
-for mutation in (
-        original_model_workflow.replace('git show "${BASE_SHA}:${source_path}"', 'git show "HEAD:${source_path}"', 1),
-        original_model_workflow.replace('git hash-object --no-filters "$selection_dir/$filename"', 'echo "$expected_blob"', 1),
-        original_model_workflow.replace('steps.issue_context.outputs.base_sha', 'github.event.pull_request.head.sha', 1),
-        original_model_workflow.replace("steps.followup-checkout.outputs.continue == 'true'\n        id: codex_model", "true\n        id: codex_model", 1),
-        original_model_workflow.replace('actual != canonical', 'False', 1),
-        original_model_workflow.replace('        id: codex_model', '        id: invalid\n        id: codex_model', 1),
-        original_model_workflow.replace("python3 -I -B - <<'PY_MODEL'", "python3 -B - <<'PY_MODEL'", 1),
-        original_model_workflow.replace('          export SELECTION_DIR="$selection_dir"', '          export SELECTION_DIR="$selection_dir"\n          # extra select-codex-issue-model caller', 1),
-        original_model_workflow.replace(
-            '        run: |\n          set -euo pipefail\n          [[ "$BASE_SHA"',
-            '        run: &model_caller |\n          set -euo pipefail\n          [[ "$BASE_SHA"', 1),
-        original_model_workflow + '\n# unauthorized ' + model_selector,
-        original_model_workflow + '\n# unauthorized ' + model_policy,
-        original_model_workflow + '\n# unauthorized ' + exec_usage,
-        original_model_workflow + '\n# unauthorized ' + stream_supervisor):
-    assert mutation != original_model_workflow
-    rejected(model_workflow, mutation)
+# Retired model, stream and usage helpers have no production workflow caller.
+for helper in (
+    model_selector,
+    rollout_usage,
+    exec_usage,
+    stream_supervisor,
+    usage_identity,
+    usage_stream,
+    usage_evidence,
+    usage_journal,
+    usage_collector,
+):
+    for marker in (helper, helper[:-3]):
+        for path in (workflows + 'ai-developer.yml',
+                     workflows + 'claude-review.yml',
+                     workflows + 'unknown-caller.yml'):
+            rejected(path, sources.get(path, '') + '\n# unauthorized ' + marker + '\n')
 
-# Exact #772 exception must reject source, stream, invocation and metadata drift.
-for old, new in (
-        ('git show "${BASE_SHA}:${source_path}" > "$stream_dir/$filename"',
-         'git show "HEAD:${source_path}" > "$stream_dir/$filename"'),
-        ('git hash-object --no-filters "$stream_dir/$filename"', 'echo "$expected_blob"'),
-        ('"$CODEX_NATIVE" exec --json', '"$CODEX_NATIVE" exec'),
-        ('"$CODEX_NATIVE" exec --json', '"$CODEX_NATIVE" exec --json --json'),
-        ('/usr/bin/python3 -I -B "$3" --extractor "$4" --',
-         '/usr/bin/python3 -B "$3" --extractor "$4" --'),
-        ('"$stream_dir/supervise-codex-exec-stream.py"',
-         '"$GITHUB_WORKSPACE/.github/scripts/supervise-codex-exec-stream.py"'),
-        ('              stream_supervisor="${18}"',
-         '              stream_supervisor="${18}"\n              # extra supervise-codex-exec-stream caller'),
-        ('        id: codex\n', '        id: codex\n        id: codex\n')):
-    assert old in original_model_workflow
-    rejected(model_workflow, original_model_workflow.replace(old, new, 1))
-# Each producer is independently closed, including the later follow-up copy.
-for job in ('develop-from-issue', 'respond-to-claude'):
-    original = yaml.safe_load(original_model_workflow)
-    producer = next(s for s in original['jobs'][job]['steps'] if s.get('id') == 'codex')
-    producer['env']['BASE_SHA'] = '${{ github.event.pull_request.head.sha }}'
-    rejected(model_workflow, yaml.safe_dump(original))
-
-# #797 / #798 exceptions reject authority, raw storage, persistence and failure drift.
-for old, new in (
-        ('printf \'usage_helper_blobs=%s\\n\'', 'printf \'untrusted_blobs=%s\\n\''),
-        ('"$evidence_dir/$filename")" = "$expected_blob"', '"$evidence_dir/$filename")" = "ignored"'),
-        ('git show "${BASE_SHA}:${source_path}" > "$evidence_dir/$filename"',
-         'git show "HEAD:${source_path}" > "$evidence_dir/$filename"'),
-        ('sudo -n -- /usr/bin/env -i PATH=/usr/bin:/bin', '/usr/bin/env -i PATH=/usr/bin:/bin'),
-        ('retention-days: 7', 'retention-days: 90'),
-        ('steps.usage_evidence.outcome == \'success\'', 'true'),
-        ('path: ${{ runner.temp }}/codex-usage-evidence.json', 'path: ${{ runner.temp }}/*'),
-        ('ea165f8d65b6e75b540449e92b4886f43607fa02', 'v4'),
-        ('id: usage_evidence', 'id: usage_evidence\n        id: usage_evidence')):
-    for job in ('develop-from-issue', 'respond-to-claude'):
-        prefix, body = original_model_workflow.split('  ' + job + ':', 1)
-        assert old in body
-        rejected(model_workflow, prefix + '  ' + job + ':' + body.replace(old, new, 1))
-original = yaml.safe_load(original_model_workflow)
-collector_step = next(s for s in original['jobs']['develop-from-issue']['steps']
-                      if s.get('id') == 'usage_evidence')
-original['jobs']['respond-to-claude']['steps'].append(collector_step)
-rejected(model_workflow, yaml.safe_dump(original))
-
-# Follow-up authority cannot be replaced by PR head/body or initial identity.
-for old, new in (
-        ('github.event.pull_request.base.sha', 'github.event.pull_request.head.sha'),
-        ('github.event.pull_request.number', 'github.event.issue.number'),
-        ('^ai/issue-([1-9][0-9]*)$', '^ai/issue-([0-9]+)'),
-        ('job:"respond-to-claude",pr_number:$pr_number', 'job:"develop-from-issue",pr_number:null'),
-        ("steps.codex.outputs.continue == 'true' && (steps.codex.outcome", '(steps.codex.outcome')):
-    prefix, body = original_model_workflow.split('  respond-to-claude:', 1)
-    assert old in body
-    rejected(model_workflow, prefix + '  respond-to-claude:' + body.replace(old, new))
-
+for marker in (model_policy, 'codex-rollout-usage'):
+    for path in (workflows + 'ai-developer.yml',
+                 workflows + 'claude-review.yml',
+                 workflows + 'unknown-caller.yml'):
+        rejected(path, sources.get(path, '') + '\n# unauthorized ' + marker + '\n')
 rejected(workflows + 'ai-workflow-regression.yml',
          sources[workflows + 'ai-workflow-regression.yml'] + '\nrun: sudo python3 ' + scripts + supply_proof)
 for needle, filename, suite, baseline_name in contracts:
@@ -629,9 +437,16 @@ for needle, filename, suite, baseline_name in contracts:
     for path in (workflows + 'caller.yml', workflows + 'caller.yaml',
                  workflows + 'nested/caller.yml'):
         rejected(path, 'run: python3 ' + scripts + filename + '\n')
-    if filename in (runtime_staging, runtime_supply, supply_proof):
-        rejected(scripts + 'unknown-caller.py', f"load({filename[:-3]!r})\n")
-        rejected(workflows + 'caller.yml', f"run: load({filename[:-3]!r})\n")
+    if filename != packet:
+        stem = filename.rsplit('.', 1)[0]
+        for path in (scripts + 'unknown-caller.py',
+                     scripts + 'claude-helper.sh',
+                     scripts + 'nested/caller.js'):
+            rejected(path, f"load({stem!r})\n")
+        for path in (workflows + 'caller.yml',
+                     workflows + 'caller.yaml',
+                     workflows + 'nested/caller.yml'):
+            rejected(path, f"run: load({stem!r})\n")
     # Test-only references and exact implementation identity remain distinct.
     accepted(scripts + 'test-synthetic-caller.sh', call)
     accepted(scripts + filename, sources[scripts + filename])
@@ -646,20 +461,29 @@ for needle, filename, suite, baseline_name in contracts:
 
     original = sources[selector_path]
     literal = '"' + filename + '"'
-    assert original.count(literal) == 1
     rejected(selector_path, original + '\n' + call)
+    rejected(selector_path, original + f'\n# unknown reference: {needle}\n')
+
+    if filename != packet:
+        assert literal not in original
+        packet_row = f'(SCRIPTS + "{packet}", ("failure-evidence",))'
+        assert original.count(packet_row) == 1
+        retired_row = f'(SCRIPTS + {literal}, ("common",))'
+        changed = original.replace(packet_row, retired_row + ',\n    ' + packet_row, 1)
+        assert changed != original
+        rejected(selector_path, changed)
+        rejected(selector_path, original + '\n# ' + filename.rsplit('.', 1)[0] + '\n')
+        continue
+
+    assert original.count(literal) == 1
     rejected(selector_path, original.replace(literal, f'run({filename!r})'))
     rejected(selector_path, original.replace(literal, f'({filename!r} + "")'))
     row = f'(SCRIPTS + {literal}, ("{suite}",))'
     assert row in original
     rejected(selector_path, original.replace(row, row + ',\n    ' + row))
     rejected(selector_path, original.replace(row, '("other.py", ("common",))'))
-    rejected(selector_path, original + f'\n# unknown reference: {needle}\n')
     # Offsets are UTF-8 byte offsets, including non-ASCII preceding a literal.
     accepted(selector_path, original.replace(row + ',', row + ',  # 日本語'))
-    if baseline_name:
-        literal = '"' + baseline_name + '"'
-        rejected(selector_path, original.replace(literal, literal + ', ' + literal))
 
 for name in ('BASELINE', 'PATH_SUITES'):
     original = sources[selector_path]
@@ -670,17 +494,47 @@ for name in ('BASELINE', 'PATH_SUITES'):
                        f'def extra():\n    {name} = ()'):
         rejected(selector_path, original + '\n' + assignment + '\n')
 
-# The new extension exception admits only one declarative fixture identity.
+# Retired fixture extensions must not be registered again.
 original = sources[selector_path]
-for filename in (model_selector, rollout_usage, exec_usage, stream_supervisor, usage_identity, usage_stream, usage_evidence, usage_journal, usage_collector):
+extension = declaration(ast.parse(original), 'EXTENSIONS', ast.Dict)
+existing = next(v for v in extension.values
+                if isinstance(v, ast.Tuple) and v.elts)
+existing_text = ast.get_source_segment(original, existing)
+assert existing_text.startswith('(')
+assert original.count(existing_text) == 1
+
+for filename in (model_selector, rollout_usage, exec_usage,
+                 stream_supervisor, usage_identity, usage_stream,
+                 usage_evidence, usage_journal, usage_collector,
+                 bootstrap_entry):
     literal = '"' + filename[:-3] + '"'
-    for replacement in ('"other"', literal + ', ' + literal,
-                        f'run({filename[:-3]!r})'):
-        rejected(selector_path, original.replace(literal, replacement))
+    assert literal not in original
+    replacement = '(' + literal + ', ' + existing_text[1:]
+    changed = original.replace(existing_text, replacement, 1)
+    assert changed != original
+    rejected(selector_path, changed)
 for assignment in ('EXTENSIONS = {}', 'EXTENSIONS += {}',
                    'def extra():\n    EXTENSIONS = {}'):
     rejected(selector_path, original + '\n' + assignment + '\n')
 
+# The model policy schema is data, not a retired policy caller.
+model_path = scripts + model_selector
+model_source = sources[model_path]
+schema_stem = model_policy.rsplit('.', 1)[0]
+schema_node = declaration(ast.parse(model_source), 'POLICY_SCHEMA', ast.Constant)
+schema_literal = ast.get_source_segment(model_source, schema_node)
+
+accepted(model_path, model_source)
+for mutation in (
+        model_source + f'\nload({schema_stem!r})\n',
+        model_source + f'\nload({model_policy!r})\n',
+        model_source + f'\nPOLICY_SCHEMA = {schema_stem!r}\n',
+        model_source.replace(schema_literal, "'unknown-schema'", 1)):
+    assert mutation != model_source
+    rejected(model_path, mutation)
+
+rejected(scripts + 'unknown-policy-caller.py',
+         f'load({schema_stem!r})\n')
 # #1061 permits no production caller, additional loader or source copy.
 rollout_source = sources[scripts + rollout_usage]
 for path in (scripts + 'unknown-loader.py', scripts + 'copy-' + rollout_usage,
@@ -821,6 +675,20 @@ for mutation in (
         fixture_text.replace('\nPY', '\ncases = cases\nPY')):
     rejected(selector_fixture, mutation)
 rejected(selector_fixture, fixture_text.replace('\nPY', f'\nrun({product!r})\nPY'))
+
+# Retired path literals are permitted only in the exact fallback test loop.
+retired_literal = repr(model_selector)
+assert fixture_text.count(retired_literal) == 1
+for mutation in (
+        fixture_text.replace(retired_literal, "'unknown.py'", 1),
+        fixture_text.replace(retired_literal, retired_literal + ', ' + retired_literal, 1),
+        fixture_text.replace('\nPY', '\nrun(' + retired_literal + ')\nPY', 1),
+        fixture_text.replace(
+            "full(encode([prefix + name]), 'unmapped_path')",
+            "run(name)", 1)):
+    assert mutation != fixture_text
+    rejected(selector_fixture, mutation)
+
 rejected(scripts + 'selector-copy.py', sources[selector_path])
 
 

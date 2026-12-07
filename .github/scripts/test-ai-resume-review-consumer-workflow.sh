@@ -137,47 +137,41 @@ for expected in \
   'closing Issue / PR双方で欠けた `human-review-required` labelを再同期' \
   '新しいpendingが古いpendingをcancelし得る' \
   'run ID、run attempt、display title、conclusion' \
-  'developer runではeventとsource identity' \
+  '同じIssueのconsumer / recovery各runと必要な過去のdeveloper / follow-up runおよびattemptを照合する。' \
+  '異なる実行経路のwriterが同じActions concurrencyによって排他されるとは仮定しない。' \
   'consumer `inspect`' \
   'Recovery `recover`' \
   '`pre_acceptance` の欠落Issue/PR label' \
-  'AI Developer `develop-from-issue`' \
-  '`issue_comment` の通常 `/codex develop`' \
-  '`repository_dispatch: ai-resume-develop`' \
+  '退役済み AI Developer `develop-from-issue`（`issue_comment` の通常 `/codex develop`）' \
+  'pending cancelでwrite前と確認できても旧commandや旧runを再実行しない。' \
+  '退役済み AI Developer `develop-from-issue`（`repository_dispatch: ai-resume-develop`）' \
   'resume-gate前にpending cancelされ、source pauseが未consumed' \
-  'PR側 `/ai resume develop` の再発行' \
-  '通常 `/codex develop` へ切り替えない' \
+  '旧 `/ai resume develop` の再発行や通常 `/codex develop` への切替えは行わない。' \
+  '退役だけを理由にsource pauseや停止labelを解除しない。' \
   'resume acceptanceまたはrepository writeが始まった証拠があればgeneric retryせず' \
   'partial writeや所有者不明なら停止' \
   'current factsを再取得する'; do
   grep -Fq "$expected" "$operations"
 done
+# Retired Developer jobs and entry points must not be restored.
+if grep -En '^  (gate-issue-entry|develop-from-issue|handle-issue-developer-failure|draft-after-claude-changes|respond-to-claude|handle-claude-followup-failure):|ai-resume-develop|consume-ai-resume-develop\.sh|/codex develop|/ai resume develop|pull_request_review' "$developer"; then
+  echo 'Retired Developer entry point detected.' >&2
+  exit 1
+else
+  search_rc=$?
+  if [ "$search_rc" -ne 1 ]; then
+    echo "Developer workflow search failed (exit $search_rc)." >&2
+    exit 1
+  fi
+fi
 for expected in \
-  'types: [ai-resume-develop]' \
-  "(github.event_name == 'issue_comment' && needs.gate-issue-entry.outputs.continue == 'true')" \
-  "(github.event_name == 'repository_dispatch' && github.event.action == 'ai-resume-develop')" \
-  'if: github.event_name == '\''repository_dispatch'\''' \
-  'bash .github/scripts/consume-ai-resume-develop.sh'; do
-  grep -Fq "$expected" "$developer"
-done
-followup="$(sed -n '/^  respond-to-claude:/,/^  handle-claude-followup-failure:/p' "$developer" | sed '$d')"
-[ -n "$followup" ]
-for expected in \
-  "github.event_name == 'pull_request_review'" \
-  "github.event.review.state == 'changes_requested'" \
-  "startsWith(github.event.pull_request.head.ref, 'ai/issue-')" \
-  'group: codex-writer-${{ github.event.pull_request.head.ref }}'; do
-  grep -Fq "$expected" <<< "$followup"
-done
-grep -Fq "needs.respond-to-claude.result == 'failure'" "$developer"
-for expected in \
-  '`respond-to-claude` のgroup式は `codex-writer-${{ github.event.pull_request.head.ref }}`' \
-  'AI Developer `respond-to-claude`（`pull_request_review` のchanges_requested）' \
+  '現役のreview consumerの`inspect`とRecoveryの`recover`は、canonical `ai/issue-N` branchに対応する同じ `codex-writer-ai/issue-N` concurrencyに入る。' \
+  '退役済み AI Developer `respond-to-claude`（`pull_request_review` のchanges_requested）' \
   'eventとreview ID、review対象HEAD、current PR HEAD / Draft状態' \
   '`Run Codex follow-up` の開始・push有無' \
   '`cancelled` は `handle-claude-followup-failure` のfailure条件に該当せず' \
-  '専用follow-up retry入口はないため' \
-  'partial pushやwriter ownershipが曖昧ならfail-closed'; do
+  '旧follow-upの再実行や再接続を行わず' \
+  'partial pushやwriter ownershipが曖昧な場合はfail-closed'; do
   grep -Fq "$expected" "$operations"
 done
 

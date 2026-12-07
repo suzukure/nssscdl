@@ -436,10 +436,10 @@ assert "TRUSTED PRODUCTION REVIEWER DECISION CONTRACT" in context
 assert "## Required checks" in context
 assert "## Verdict" in context
 assert "Read `.ai-context/review.md`, the complete diff" in current_claude_text
-assert "Act as the developer for the GitHub Issue supplied in `.ai-context/request.md`." in current_agents_text
+assert "Act as the developer for the GitHub Issue supplied in `.ai-context/request.md` through an explicitly authorized development path." in current_agents_text
 assert "Read `.ai-context/review.md`, the complete diff" not in context
 assert "AGENTS.base.md" not in context
-assert "Act as the developer for the GitHub Issue supplied in `.ai-context/request.md`." not in context
+assert "Act as the developer for the GitHub Issue supplied in `.ai-context/request.md`" not in context
 assert "Read .ai-context/CLAUDE.base.md and .ai-context/review.md completely." not in context
 assert "Read .ai-context/CLAUDE.base.md" not in context
 assert all("HEAD" not in arg and "main" not in arg for call in diagnostic_git_calls for arg in call)
