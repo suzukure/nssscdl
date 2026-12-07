@@ -258,7 +258,7 @@ def main(mode, base):
                 output(key, value)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
             print(f"{PROFILE} PR #{number} run {run} attempt 1 base {base} head {head} "
-                  f"comment {comment} / 600000 B / USD 4.20 (high risk) / 30 min", file=stream)
+                  f"comment {comment} / 800000 B / USD 4.20 (high risk) / 30 min", file=stream)
         return
     raise ValueError("approval wait exhausted")
 

@@ -72,7 +72,7 @@ D2の上限は変更100 path、削除旧blob合計1 MiBかつ各128 KiB、変更
 
 承認の欠落・曖昧・重複、観測した編集・非表示、現在の停止や状態変化は拒否する。取り消す場合は承認コメントを削除し、開始済みまたは開始有無が不明なら人間がrunをキャンセルする。API取得間の削除・編集・状態変化や、APIで観測できない人間操作の証明、開始済み処理の費用取消は保証できない。コメント取得は最大100件の完全な集合を要求し、打ち切りは拒否する。Reviewはpreflightの成功と現在runの固定出力を要求し、builder前と有料Action直前にcurrent main由来の認可helperで再照合する。再照合は同じコメントIDを要求する。別event・別run・Re-runに承認を流用しない。候補branchで認可に失敗した場合は通常の有料経路へ移行しない。再開は停止原因確認後に既存の人間pause復旧契約に従ってDraftで行い、新しいReadyと新しいrunへの本人承認を要する。自動retryは行わない。
 
-認可済みのhigh-riskレビューだけをSDK推定停止閾値 `$4.20`、Review job timeout 30分、D2証拠上限600,000 bytesとする。通常は `$1.70` / `$2.10`、15分、400,000 bytesを維持する。D2発動条件は全削除旧blob合計400,000 bytes超のままとし、限定経路でD2不適格なら停止する。rawと他callerの上限、v1 manifest、非削除全hunk、完全性照合、D2の単一90秒deadlineとその他の資源上限、モデル・effort・merge jobのtimeoutは既存契約に従う。
+認可済みのhigh-riskレビューだけをSDK推定停止閾値 `$4.20`、Review job timeout 30分、D2証拠上限800,000 bytesとする。通常は `$1.70` / `$2.10`、15分、400,000 bytesを維持する。D2発動条件は全削除旧blob合計400,000 bytes超のままとし、限定経路でD2不適格なら停止する。rawと他callerの上限、v1 manifest、非削除全hunk、完全性照合、D2の単一90秒deadlineとその他の資源上限、モデル・effort・merge jobのtimeoutは既存契約に従う。
 
 限定認可が不成立の場合は、同じattemptのpreflightとReviewのjob結論、必要に応じて `Run Claude review` のstep結論を確認する。preflightのfailure・cancelled・timed_outによりReviewがskipまたは未生成の場合と、Reviewで有料stepがskipされた場合は、Failure Handlerで `retirement_paid_not_started` を記録し、有料実行障害のpauseを作らない。step到達が確認された異常は既存分類で処理し、終端証拠から開始有無を確定できない場合は不明として既存失敗処理を維持する。後続runのpreflightだけを理由に先行の有料実行障害を解消済みと扱わない。キャンセル時にJob Summaryが欠けることがあるため、Actionsの同一attemptの終端結果を確認する。Cost Guardは従来どおりworkflow run metadataの保守的なburst検知を行う。preflight中のrunが検知候補に含まれても、通知やusage欠損を有料実行または費用の証拠としない。
 

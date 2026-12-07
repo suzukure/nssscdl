@@ -17,7 +17,7 @@ case "$profile" in
   normal) d2_evidence_limit=400000 ;;
   retirement-1180)
     [ -n "$ci_head" ] && [ -n "${SOURCE_BASE_SHA:-}" ] || exit 1
-    d2_evidence_limit=600000 ;;
+    d2_evidence_limit=800000 ;;
   *) exit 1 ;;
 esac
 readonly d2_evidence_limit

@@ -1106,7 +1106,7 @@ PY
   mixed_files="$(jq -c .files <<< "$mixed_metadata")"
   for profile in normal retirement-1180; do
     limit=400000
-    [ "$profile" != retirement-1180 ] || limit=600000
+    [ "$profile" != retirement-1180 ] || limit=800000
     for extra in 0 1; do
       git read-tree "$mixed_tree"
       oid="$( { printf 'after'; head -c "$((evidence_delta + limit - 400000 + extra))" /dev/zero | tr '\0' a; printf '\n'; } |
