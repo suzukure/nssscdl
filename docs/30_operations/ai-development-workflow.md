@@ -21,6 +21,17 @@ GitHub上に新規投稿・表示する人間向けのIssue / PR本文・コメ�
 
 人間や任意ブランチから作成したPRはClaudeレビューの対象にはできるが、自動マージしない。
 
+### Chat＋Codex Cloudによる通常開発（#1171）
+
+#1171 / PR #1174 で実装・検証・提出・独立レビュー・人間によるmergeを完走したChat＋Codex Cloud直接経路を、通常の未停止・適格な製品実装の第一候補とする。対象はPC固有の実機・秘密情報・外部Provider接続・本番操作を要しない保護対象外の変更とし、同じ安全条件を満たす文書変更にも利用できる。独立Code Owner承認を要する変更は既存の個別経路に従う。
+
+1. **Chat（調整）**。最新main、対象Issueの確定判断・受入条件、着手承認、関連PRとbranch、停止状態、writer競合、認証主体と権限を確認する。実行先Linuxでrepositoryにアクセスでき、必要なruntime・lockfileに従った依存準備・隔離検証・許可された提出経路が成立することを有限に確認する。独立した作業ツリーを用意し、trusted base由来の既存context builder・`AGENTS.md`・diff guardから `.ai-context/request.md`、`.ai-context/AGENTS.base.md`、`.ai-context/diff-guard-contract.json` を準備する。
+2. **Codex（実装・検証）**。承認済みscope内で実装し、`AGENTS.md` に従って有限検証と報告を行う。Codex自身によるGitHub/API操作、外部サービス接続、branch操作・commit・push・PR/Issue操作の禁止を適用する。
+3. **Chat（提出・レビュー調整）**。最新main、検証済み差分とtree、base由来のtrusted staged diff guardのpass、停止状態とwriterを照合する。明示許可、実際の認証主体・PR作者、branch所有と既存権限を確認し、[人間管理PRの既存identity条件](#claude-reviewへ渡すtrusted-conversationの選択)に適合する経路で同一repositoryの `human/issue-N-*` branchへ提出し、`Closes #N` を含むDraft PRに集約する。提出treeと検証済みtree、期待SHAとcurrent HEADを照合し、[関連修正の集約とレビュー準備](#関連修正の集約とレビュー準備)に従う。
+4. **正式CI・独立レビュー・人間判断**。current HEADで適用されるProduct CI、AI Workflow Regression、PR Traceability、独立Claude Review、必要なCode Owner・Ruleset条件を確認する。人間がReady化を明示承認し、最終判断と手動mergeを行う。main反映とclosing IssueのCloseを確認する。
+
+Cloudの着手条件が不足する場合は原因と未確認範囲を示し、人間判断で代替経路を選ぶ。切替え時は既存writerの停止、差分の引渡し、停止契約を確認する。PC/WSL固有の検証やCloudで必要な保証を得られない場合はWSL上のCodex Local等の適格な経路を選ぶ。WindowsはWindows固有の対象、Work Localは必要なローカル操作・調整に限定し、Work Cloudは実行条件が確認できるまで保留する。
+
 ## Issue起点AI Developerへ渡すtrusted conversationの選択
 
 旧Issue起点AI Developerのproduction実行入口は退役済みである。以下は残存する `.github/scripts/build-development-context.py` のtrusted conversation選択契約であり、旧実行入口の存続・再接続や新たな実行権限を意味しない。trusted human（`OWNER` / `MEMBER` / `COLLABORATOR`）が `/codex context-checkpoint` と完全一致する単独Issue commentを投稿した場合、その時点までの開発に必要な確定判断・要求・再開条件・未解決事項がcurrent Issue本文へ集約済みであることを人間が保証する。未反映の判断、未解決の上流決定、本文にないpause解除条件や過去の安全判断が残る場合は投稿しない。checkpointは実行要求・pause解除・要求承認を意味せず、現役の停止・認証・権限・requirements・diff guard等の安全契約を変更しない。
@@ -313,7 +324,7 @@ Draft中はClaude Reviewのjob条件がレビューを抑止する。Draftをpus
 
 開発担当の報告、旧AI Developerの投稿またはjob successだけでは、別のmachine-generated evidenceが明示的に証明しない限り、少なくとも報告に記載されたcommand・条件での実行、その報告が最後の変更後かつ対象SHAと同一内容に対する実行、各validationのexit statusまたは出力の独立確認、GitHub Actions/checksの開始・完了・status/result、job successが報告内の各validation成功を意味することを保証しない。ローカル検証、synthetic fixture、mock、正式CI、実環境proofを区別し、実施条件と対象HEADに対応する証拠を確認する。
 
-人間は次を確認してからPR画面の **Ready for review** を実行する。
+人間は次を確認してから **Ready for review** を明示承認する。Ready化は人間自身、または現行契約で代理操作が許可され、認証・権限・対象HEAD・停止状態を照合した調整側が実行する。本人の独立承認は本人が行う。
 
 - 同じ判断に伴う関連修正がIssueの許可範囲内で揃っている。
 - 影響するPOL / BR / REQ / AC / TC / CON / OOS、関連文書・図との整合を確認している。
@@ -379,7 +390,7 @@ PR #900のD1内部表除外とPR #895の固定microtask待機からbounded条件
 
 ## ChatGPT Workのコンテキスト・コスト管理
 
-ChatGPT WorkをGitHub作業の対話窓口として使う場合は、Issue単位でチャットを分け、Actionsログを失敗stepから段階的に取得し、作業内容に応じてモデルを選択する。同一head SHA・run IDのPR本文、review、Actions Job Summaryを再利用し、状態が変わっていない証跡を繰り返し調査しない。
+ChatをGitHub作業の主な対話窓口とし、Workを利用する場合も同様に、Issue単位でチャットを分け、Actionsログを失敗stepから段階的に取得し、作業内容に応じてモデルを選択する。同一head SHA・run IDのPR本文、review、Actions Job Summaryを再利用し、状態が変わっていない証跡を繰り返し調査しない。開発経路と権限は[通常フロー](#通常フロー)に従う。
 
 Project Sources、Project instructions、チャット分割条件、モデル選択基準、開始テンプレート、チャット終了時と再開の正本は [`chatgpt-work-context-cost-operation.md`](chatgpt-work-context-cost-operation.md) とする。確定仕様はGitHub main上の正本文書、未決事項・検討状態はIssueを正本とし、チャットだけに決定を残さない。
 
@@ -980,7 +991,7 @@ AI DeveloperのIssue起点Codex実行は、**systemd service cgroup内のinner t
 
 #### 原因未特定デバッグの同一Draft PR反復（#1027）
 
-原因がまだ特定されておらず、同じ失敗領域の観測・切り分けを繰り返す間は、**診断を1回追加するごとに独立PRをreviewしてmainへmergeすることを標準としない**。#1027の判断をWork＋Codex Localにも適用し、コード共有、実行前の安全性確認、正式採用を別々に判断する。先に[変更前の証拠照合と診断変更の集約](#変更前の証拠照合と診断変更の集約)で既存証拠を使い、必要な診断は関連Issueを判断・経緯の正本として、仮説→最小の固定非機密観測→有限検証→結果の解釈を反復する。通常の製品実装・独立したmain-safeな契約変更・原因確定済み修正は[Issueの分割単位](#issueの分割単位)および[関連修正の集約とレビュー準備](#関連修正の集約とレビュー準備)に従う。
+原因がまだ特定されておらず、同じ失敗領域の観測・切り分けを繰り返す間は、**診断を1回追加するごとに独立PRをreviewしてmainへmergeすることを標準としない**。#1027の判断をChat＋Codex CloudとWork＋Codex Localにも適用し、コード共有、実行前の安全性確認、正式採用を別々に判断する。先に[変更前の証拠照合と診断変更の集約](#変更前の証拠照合と診断変更の集約)で既存証拠を使い、必要な診断は関連Issueを判断・経緯の正本として、仮説→最小の固定非機密観測→有限検証→結果の解釈を反復する。通常の製品実装・独立したmain-safeな契約変更・原因確定済み修正は[Issueの分割単位](#issueの分割単位)および[関連修正の集約とレビュー準備](#関連修正の集約とレビュー準備)に従う。
 
 1. **入口・経路・書込者を固定**：最新main、対象Issue、既存PR/branch、失敗runのHEAD/attempt、稼働中のCodex writer・review follow-up・human pause/停止ラベルを必要な範囲で照合する。既存の非機密log/artifactと差分不要な静的調査を先に使う。単一環境で完結する調査はローカル、WorkとCodex Local等でコード共有が必要なら同一の許可された調査branchを利用し、通常ActionsによるCIやPR上のレビューが必要な場合にIssueに紐づくDraft PRを利用する。既存の適格なレビュー前Draftがあればそのbranchへ集約する。共有だけのためにPR作成・Ready化・独立review・main mergeを要求しない。通常の `ai/issue-<番号>` はdeveloper Appの所有境界を維持し、他の調査branchでその名前・resume契約を偽装しない。書込権限・owner・実行許可・停止状態が明確でwriter競合がない場合だけ操作する。Codex自身のcommit/push/GitHub操作禁止を維持し、許可された開発補助の代理操作または必要な人間操作を用いる。branch/PRの作成・更新前にはtriggerと実行許可を確認し、副作用のあるworkflowを無断で発火させない。
 2. **同一調査で切り分ける**：追加観測が必要な場合は次回判別したい複数の関連状態を一括設計し、同一のローカル作業・共有branchまたはレビュー前Draftで必要な有限fixture・検証を反復する。GitHubの通常Product CIが必要なら `pull_request` のPR HEADをcheckoutする既存CIを利用でき、CIのためだけにmainへmergeしない。Draftの `synchronize` はClaude Review開始条件ではなく、調査の反復ごとにReady化・有料独立reviewを要求しない。通常のCIとレビューを実行する場合はそれぞれ既存手順に従う。他のActions/AI Develop/CIの費用はゼロとはみなさず、根拠のないpush・追加paid call・同条件replayを避ける。対象SHA（未commitの場合は差分と基準SHA）、実行条件、必要なrun ID/attempt、「何が判明したか／未証明か」を既存Issueへ非機密のcheckpointとして残し、観測ごとに子IssueやPRを量産しない。
