@@ -79,15 +79,27 @@ jq -e '.target == "issue:36" and [.records[].pause_id] == ["201"]' "$test_dir/is
 bash "$helper" owner/repo 38 - 99 > "$test_dir/empty.json"
 jq -e '.target == "issue:38" and .records == []' "$test_dir/empty.json" > /dev/null
 
-# Timestamp fields establish the immutable-comment boundary. Missing and
-# non-string values are unverifiable API shapes and must fail closed.
-for issue in 39 40; do
-  if bash "$helper" owner/repo "$issue" - 99 > "$test_dir/invalid.json" 2> "$test_dir/invalid.err"; then
-    echo "Expected invalid timestamp API shape for issue $issue to fail closed." >&2
+assert_invalid_timestamp() {
+  local case_name="$1"
+  shift
+  if bash "$helper" owner/repo "$@" 99 > "$test_dir/invalid.json" 2> "$test_dir/invalid.err"; then
+    echo "Expected invalid timestamp API shape ($case_name) to fail closed." >&2
     exit 1
   fi
   test ! -s "$test_dir/invalid.json"
   grep -Fxq 'list-human-pause-records: コメントAPIのtimestamp形式が不正です' "$test_dir/invalid.err"
-done
+}
+
+assert_invalid_timestamp missing 39 -
+assert_invalid_timestamp non-string 40 -
+
+# Keep an otherwise eligible record on the first page and empty timestamps
+# on the second page. Reject the entire response in each case.
+MOCK_PR_COMMENTS="$(jq -c '.[1][0] |= (.created_at = "" | .updated_at = "")' <<< "$MOCK_PR_COMMENTS")" \
+  assert_invalid_timestamp both-empty 36 37
+MOCK_PR_COMMENTS="$(jq -c '.[1][0].created_at = ""' <<< "$MOCK_PR_COMMENTS")" \
+  assert_invalid_timestamp created-at-empty 36 37
+MOCK_PR_COMMENTS="$(jq -c '.[1][0].updated_at = ""' <<< "$MOCK_PR_COMMENTS")" \
+  assert_invalid_timestamp updated-at-empty 36 37
 
 echo 'list-human-pause-records tests passed.'

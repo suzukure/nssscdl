@@ -73,11 +73,11 @@ jq -e '
   type == "array" and all(.[]; type == "array" and all(.[]; type == "object"))
 ' "$comments_json" > /dev/null || fail_closed 'コメントAPIの応答形式が不正です'
 
-# Every REST comment must have inspectable timestamps. Missing/non-string
-# fields make the API response unusable; do not silently discard such pages.
+# Every REST comment must have non-empty string timestamps before filtering.
 jq -e '
   all(.[]; all(.[];
-    (.created_at | type == "string") and (.updated_at | type == "string")
+    (.created_at | type == "string" and length > 0)
+    and (.updated_at | type == "string" and length > 0)
   ))
 ' "$comments_json" > /dev/null || fail_closed 'コメントAPIのtimestamp形式が不正です'
 
