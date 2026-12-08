@@ -139,7 +139,7 @@ if (grep() { return 127; }; check_read_only_log >/dev/null 2>&1); then
   exit 1
 fi
 check_dormant_workflows() {
-  local directory="$1" workflow pattern search_rc
+  local directory="$1" workflow pattern search_rc matches
   local -a workflows
   shopt -s nullglob
   workflows=("$directory"/*.yml "$directory"/*.yaml)
@@ -156,6 +156,17 @@ check_dormant_workflows() {
       continue
     fi
     pattern='prepare-ai-resume-review-consumer\.sh|ai-resume-review'
+    if [ "$workflow" = "$root/.github/workflows/ai-developer.yml" ]; then
+      if ! matches="$(grep -E "$pattern" "$workflow")"; then
+        echo 'Expected Review producer reference could not be verified.' >&2
+        return 1
+      fi
+      if [ "$matches" != '            --arg event_type "ai-resume-review" \' ]; then
+        echo 'Unexpected Review producer reference.' >&2
+        return 1
+      fi
+      continue
+    fi
     if [ "$workflow" = "$root/.github/workflows/ai-resume-review-recovery.yml" ]; then
       pattern='repository_dispatch|prepare-ai-resume-review-consumer\.sh|^name: AI Resume Review Consumer$'
     fi
@@ -173,6 +184,35 @@ check_dormant_workflows() {
 }
 check_dormant_workflows "$root/.github/workflows"
 [ -f "$root/.github/workflows/ai-resume-review-consumer.yml" ]
+# Only the exact Review producer reference is permitted.
+(
+  source_workflow="$root/.github/workflows/ai-developer.yml"
+  root="$tmp/producer-test"
+  directory="$root/.github/workflows"
+  mkdir -p "$directory"
+  producer="$directory/ai-developer.yml"
+
+  cp "$source_workflow" "$producer"
+  check_dormant_workflows "$directory"
+
+  sed '/ai-resume-review/d' "$source_workflow" > "$producer"
+  if check_dormant_workflows "$directory" >/dev/null 2>&1; then
+    echo 'Missing Review producer reference was accepted.' >&2
+    exit 1
+  fi
+
+  for extra in \
+    '            --arg event_type "ai-resume-review" \' \
+    'run: prepare-ai-resume-review-consumer.sh' \
+    'run: ai-resume-review'; do
+    cp "$source_workflow" "$producer"
+    printf '\n%s\n' "$extra" >> "$producer"
+    if check_dormant_workflows "$directory" >/dev/null 2>&1; then
+      echo "Extra Review producer reference was accepted: $extra" >&2
+      exit 1
+    fi
+  done
+)
 mkdir "$tmp/empty-workflows"
 if check_dormant_workflows "$tmp/empty-workflows" >/dev/null 2>&1; then exit 1; fi
 mkdir "$tmp/dispatch-workflows"

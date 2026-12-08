@@ -523,7 +523,7 @@ for changed_workflow, patterns in (
 prefix = '.github/scripts/'
 actual = sorted(prefix + p.name for p in (repo / prefix).glob('test-*.sh'))
 assert actual == sorted(p for fixtures in policy.INVENTORY.values() for p in fixtures)
-assert len(actual) == 90
+assert len(actual) == 58
 common_guard = prefix + 'test-production-unreachable.sh'
 local_path = prefix + 'deepinfra-usage-ledger.py'
 selected = sorted(policy.INVENTORY['deepinfra'] + policy.INVENTORY['common'])
@@ -699,10 +699,26 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8')
             # Even on event SHA fallback, the output identifies validated current HEAD.
             assert prepared['head_sha'] == (overrides or {}).get('MOCK_HEAD', head)
             assert prepared['mode'] == mode and prepared['reason'] == reason
-            expected_suites = (suites_override if suites_override is not None else
-                              sorted(policy.INVENTORY) if mode == 'full' else
-                              sorted(s for s, paths in policy.INVENTORY.items()
-                                     if set(paths) & set(expected)))
+            if suites_override is not None:
+                expected_suites = suites_override
+            elif mode == 'full':
+                if reason in (
+                    'sha_invalid', 'head_mismatch', 'base_unavailable',
+                    'merge_base_failed', 'diff_failed', 'empty_diff',
+                    'base_selector_unavailable', 'selector_failed',
+                    'selector_record_invalid', 'common_guard_missing',
+                ):
+                    expected_suites = sorted((
+                        'common', 'product-npm', 'resume-human-pause',
+                        'claude', 'deepinfra', 'ai-developer-codex',
+                        'failure-evidence',
+                    ))
+                else:
+                    expected_suites = sorted(policy.INVENTORY)
+            else:
+                expected_suites = sorted(
+                    s for s, paths in policy.INVENTORY.items()
+                    if set(paths) & set(expected))
             assert prepared['suites'] == expected_suites
             assert type(prepared['full_count']) is int and prepared['full_count'] == len(inventory)
             assert type(prepared['execution_count']) is int and prepared['execution_count'] == len(expected)
@@ -791,11 +807,28 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8')
         raise AssertionError('base-only impact accepted')
     changed_file.write_bytes(encode(['README.md', local_path]))
     run(selected, 'selected', 'known_paths')
-    product_selected = sorted(policy.INVENTORY['product-npm'] + policy.INVENTORY['common'])
+    # Retired product-npm paths must trigger full fallback.
     changed_file.write_bytes(encode(['.github/README.md', prefix + 'product-npm-orchestrator.py',
                                     prefix + 'test-product-npm-post-workload.sh']))
-    assert len(product_selected) == 22
-    run(product_selected, 'selected', 'known_paths')
+    run(actual, 'full', 'unmapped_path')
+
+    # Legacy base selector may return seven suites for the live inventory.
+    legacy_suites = sorted((
+        'common', 'product-npm', 'resume-human-pause',
+        'claude', 'deepinfra', 'ai-developer-codex',
+        'failure-evidence',
+    ))
+    legacy_record = {
+        **record,
+        'mode': 'full',
+        'reason': 'inventory_mismatch',
+        'suites': legacy_suites,
+        'fixtures': actual,
+    }
+    trusted.write_text('print(' + repr(json.dumps(legacy_record)) + ')\n')
+    run(actual, 'full', 'inventory_mismatch', suites_override=legacy_suites)
+    reset()
+
     # Changed fixture is required independently of the helper mapping.
     changed_file.write_bytes(encode([prefix + 'test-deepinfra-checkpoint.sh']))
     run(selected, 'selected', 'known_paths')
@@ -1276,12 +1309,11 @@ forbidden = (
 )
 expected_if = (
     "github.event_name == 'issue_comment' && "
-    "(github.event.comment.body == '/ai resume develop' || "
-    "github.event.comment.body == '/ai resume review')"
+    "github.event.comment.body == '/ai resume review'"
 )
 expected_filter = (
-    """if ! jq -e '.result == "accepted" and (.action == "develop" """
-    """or .action == "review")' <<< "$command" >/dev/null; then"""
+    """if ! jq -e '.result == "accepted" and .action == "review"' """
+    """<<< "$command" >/dev/null; then"""
 )
 
 def prepared_unreachable(snapshot):
@@ -1304,9 +1336,17 @@ def prepared_unreachable(snapshot):
             assert marker not in content, (name, marker)
     entry = workflow['jobs']['prepare-resume-command']
     assert ' '.join(entry['if'].split()) == expected_if, 'resume job entry changed'
-    producer = [s.get('run', '') for s in entry['steps']
+    steps = entry['steps']
+    strict = [s for s in steps
+              if s.get('name') == 'Reject malformed review resume before credential creation']
+    token = [s for s in steps if s.get('id') == 'dev-token']
+    producer = [s for s in steps
                 if s.get('name') == 'Prepare and dispatch trusted resume command']
-    assert len(producer) == 1 and expected_filter in producer[0], 'resume action gate changed'
+    assert len(strict) == len(token) == len(producer) == 1
+    assert steps.index(strict[0]) < steps.index(token[0]) < steps.index(producer[0])
+    assert 'bash .github/scripts/parse-ai-resume-command.sh |' in strict[0]['run']
+    assert """jq -e '.result == "accepted" and .action == "review"' >/dev/null""" in strict[0]['run']
+    assert expected_filter in producer[0]['run'], 'resume action gate changed'
 
 prepared_unreachable(sources)
 original = sources['ai-developer.yml']
@@ -1323,17 +1363,43 @@ for marker in forbidden[:3]:
     else:
         raise AssertionError('unexpectedly admitted new producer caller: ' + marker)
 
-changed = original.replace(
-    "github.event.comment.body == '/ai resume review'",
-    "github.event.comment.body == '/ai resume validate'", 1)
-assert changed != original
-try:
-    prepared_unreachable(dict(sources, **{'ai-developer.yml': changed}))
-except AssertionError:
-    pass
-else:
-    raise AssertionError('unexpectedly admitted modified resume job entry')
+for replacement in (
+    "github.event.comment.body == '/ai resume validate'",
+    "github.event.comment.body == '/ai resume develop'",
+    "(github.event.comment.body == '/ai resume develop' || "
+    "github.event.comment.body == '/ai resume review')",
+):
+    changed = original.replace(
+        "github.event.comment.body == '/ai resume review'",
+        replacement, 1)
+    assert changed != original
+    try:
+        prepared_unreachable(dict(sources, **{'ai-developer.yml': changed}))
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('unexpectedly admitted modified resume job entry')
 
+# Both review-only action gates must reject a broadened action.
+review_gate = '.result == "accepted" and .action == "review"'
+broadened_gate = '.result == "accepted" and (.action == "develop" or .action == "review")'
+assert original.count(review_gate) == 2
+for index in (0, 1):
+    parts = original.split(review_gate)
+    parts[index] += broadened_gate
+    changed = ''.join(
+        part + (review_gate if i < 2 and i != index else '')
+        for i, part in enumerate(parts)
+    )
+    assert changed != original
+    assert changed.count(review_gate) == 1
+    assert changed.count(broadened_gate) == 1
+    try:
+        prepared_unreachable(dict(sources, **{'ai-developer.yml': changed}))
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('unexpectedly admitted broadened resume action gate')
 other = next(name for name in sources if name != 'ai-developer.yml')
 bad = dict(sources)
 bad[other] += '\n# /ai resume handoff pause:101 pr:500 head:' + 'a' * 40 + '\n'

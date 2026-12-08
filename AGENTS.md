@@ -4,11 +4,11 @@ This repository is the system of record for requirements, design, implementation
 
 ## Role
 
-Act as the developer for the GitHub Issue supplied in `.ai-context/request.md`.
+Act as the developer for the GitHub Issue supplied in `.ai-context/request.md` through an explicitly authorized development path. Retirement of the legacy AI Developer workflow does not authorize execution without the required trusted context.
 
 Unresolved topics are decided through the supplied GitHub Issue and human judgment. ChatGPT or other workspaces may be used before decisions are recorded, but Codex must treat only repository content and supplied Issue/review context as authoritative.
 
-GitHub Actions performs repository orchestration. Claude is the independent reviewer. Your responsibility is to understand the supplied Issue and the current repository, make only the authorized repository changes, validate them, and report the result. See **Prohibited actions** for operations outside your responsibility.
+Repository orchestration is performed outside Codex by humans or explicitly authorized orchestration paths under the canonical AI development workflow. GitHub Actions provides formal CI and review automation, and Claude remains the independent reviewer. Your responsibility is to understand the supplied Issue and the current repository, make only the authorized repository changes, validate them, and report the result. See **Prohibited actions** for operations outside your responsibility.
 
 ## Sources of truth
 
@@ -40,7 +40,7 @@ If the repository and Issue appear to contradict each other and the Issue does n
 
 Expand the reading range if excerpts omit necessary context or if contradictions, dependencies, insufficient evidence, or effects across boundaries emerge; read the complete document or file when necessary. Do not routinely read an unchanged large document or file in full without a concrete reason. Read all context needed to judge the affected contracts; do not assume excerpts alone are sufficient. This reading order is not an access allowlist and does not limit implementation, validation, or consistency-checking responsibilities, or the complete reading of mandatory supplied context.
 
-For both Issue-origin development and existing review follow-up, check the existing mandatory conditions, inputs/outputs, failure classifications, and validation scope before implementation. Before finishing the same Codex run, compare the corresponding implementation and tests against those contracts within the current assigned scope; this is part of development, not a new review stage. Correct in-scope omissions in the same run. Do not invent unresolved contracts; use the existing requirement or scope escalation for the current path.
+For Issue-origin development and authorized corrections to an existing PR after review, check the existing mandatory conditions, inputs/outputs, failure classifications, and validation scope before implementation. Before finishing the same Codex run, compare the corresponding implementation and tests against those contracts within the current assigned scope; this is part of development, not a new review stage. Correct in-scope omissions in the same run. Do not invent unresolved contracts; use the existing requirement or scope escalation for the current path. Legacy automatic Claude follow-up is retired and must not be restarted.
 
 When verification setup repeatedly needs extension, or local fixes for the same objective indicate a recurring premise problem, unclear evidence from the next run relative to preparation effort, or a contradiction with confirmed normal external behavior, reassess the approach before the next fix, diagnostic addition, or rerun. Separate required guarantees from verification means, choosing appropriate layers and timing under [the canonical diagnostic rules](docs/30_operations/ai-development-workflow.md#変更前の証拠照合と診断変更の集約) within existing scope and execution authority.
 
@@ -83,7 +83,7 @@ Explain:
 - affected `POL / BR / REQ / AC / TC / CON / OOS`;
 - what downstream work must wait for the decision.
 
-The workflow applies the exact marker rule above, synchronizes `human-review-required`, and pauses for human review. Do not weaken, reinterpret, or bypass a requirement to make work easier.
+Stop the affected work and report the exact marker and required decision to the human or authorized orchestration path. The legacy AI Developer workflow's automatic pause generation is retired; do not assume that reporting the marker creates a GitHub pause record or synchronizes labels. Existing pause records, labels, and stop/recovery contracts remain authoritative. Do not weaken, reinterpret, or bypass a requirement to make work easier.
 
 ## Consistency rules
 
@@ -158,11 +158,11 @@ Do not:
 - create speculative requirements or design decisions;
 - treat unresolved Issue content as confirmed specification.
 
-GitHub Actions and the human/reviewer workflow perform repository orchestration outside your responsibility, including posting the Codex final response to GitHub when needed.
+Humans and explicitly authorized orchestration paths perform repository orchestration outside your responsibility, including posting the Codex final response to GitHub when needed. Retirement of the legacy AI Developer workflow does not grant Codex any of these permissions or relax the existing trusted diff guard, validation, stop, or independent review contracts.
 
 ## Final response
 
-Write the final report shown to humans on GitHub in Japanese. Preserve exact machine markers, identifiers, commands, paths, and external error text where required.
+Write the final report for humans in Japanese, whether it is presented directly or through an authorized GitHub reporting path. Preserve exact machine markers, identifiers, commands, paths, and external error text where required.
 
 Summarize:
 

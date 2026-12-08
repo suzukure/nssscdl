@@ -12,7 +12,7 @@ import { encodeBookingDiagnostic, parseBookingDiagnostic } from "./trusted-booki
 import { proveTrustedBookingDom, proveUnauthenticatedBookingDom, proveUnauthenticatedBookingUi, assertBookingReviewDom, bookingOrigin } from "./trusted-booking-dom.mjs";
 import { tokyoNowMonth } from "../../src/web/model.ts";
 
-const previewName = "選択枠の予約内容をPreview", confirmName = "内容を確認して予約を確定";
+const confirmName = "予約する";
 const previewPath = "/api/me/reservations/preview", confirmPath = "/api/me/reservations";
 const csrfPath = "/api/auth/student/csrf";
 const canary = "private-canary";
@@ -30,6 +30,7 @@ function fixture(fault = "", changePost = () => {}) {
   const slot = { slotId: "seed-slot-bookable", startsAt: `${date}T10:00:00+09:00`, endsAt: `${date}T11:00:00+09:00` };
   const label = hour => `${date.slice(0, 4)}年${date.slice(5, 7)}月15日 ${hour}:00`;
   const interval = hour => `${label(hour)} ～ ${label(String(Number(hour) + 1))}（日本時間）`;
+  const slotName = `${interval("10")}：予約可能`;
   const historyItem = (reservationId, hour) => ({ reservationId, startsAt: `${date}T${hour}:00:00+09:00`, endsAt: `${date}T${Number(hour) + 1}:00:00+09:00`,
     reservationState: "confirmed", attendanceState: "none", classification: "standard" });
   const initial = historyItem("seed-reservation-self", "11"), added = historyItem(id, "10");
@@ -89,8 +90,8 @@ function fixture(fault = "", changePost = () => {}) {
   const texts = selector => {
     if (selector === "#operation-content > p") return [interval("10"), fault === "wrong-dom-classification" ? "区分：追加" : "区分：標準", "区分変更はありません。"];
     if (selector === "#operation-content li") return fault === "extra-dom-change" ? [canary] : [];
-    if (selector === ".slot.reserved_by_me") return mode === "confirmed" || mode === "history" ? [`${interval("10")}：本人予約済み／標準`] : [];
-    if (selector === "section ol li") {
+    if (selector === ".slot.reserved_by_me") return mode === "confirmed" || mode === "history" ? [`今回予約：${interval("10")}：本人予約済み／標準`] : [];
+    if (selector === "#history-content li") {
       if (fault === "initial-history" && mode === "initial") return [];
       const hours = mode === "history" && fault !== "stale-history" ? ["11", "10"] : ["11"];
       return hours.map(hour => `${interval(hour)}予約状態：予約済み欠席状態：なし現在の区分：標準`);
@@ -99,9 +100,10 @@ function fixture(fault = "", changePost = () => {}) {
   };
   const click = async name => {
     events.push(name);
-    if (fault === "abort-selection" && name.endsWith("：予約可能")) controller.abort(canary);
     if (fault === "click-confirm" && name === confirmName) throw new Error(canary);
-    if (name === previewName) {
+    if (name === slotName) {
+      if (fault === "abort-selection") { controller.abort(canary); return; }
+      if (fault === "selection-write") await emitResponse(confirmPath, "POST", confirm, 201);
       if (fault === "timeout-preview") { const e = new Error(canary); e.name = "TimeoutError"; throw e; }
       await emitResponse(csrfPath, "GET", { csrfToken: fault === "csrf-mismatch" ? canary : csrf, scope: "session" });
       if (fault === "abort-preview") controller.abort(canary);
@@ -128,15 +130,14 @@ function fixture(fault = "", changePost = () => {}) {
       if (fault === "confirm-classification") data.reservation.classification = "additional";
       if (fault === "confirm-extra") data.private = canary;
       const status = fault === "confirm-409" ? 409 : fault === "confirm-503" ? 503 : fault === "confirm-200" ? 200 : 201;
-      await emitResponse(confirmPath, "POST", data, status);
+      const accepted = await emitResponse(confirmPath, "POST", data, status);
       if (fault === "duplicate-confirm") await emitResponse(confirmPath, "POST", data, 201);
       if (fault === "abort-confirm") controller.abort(canary);
       mode = "confirmed"; op = data;
-    } else if (name === "履歴を最新から再取得") {
-      await emitResponse(confirmPath, "GET", { items: fault === "other-history" ? [historyItem("seed-reservation-other", "12"), added] : [initial, added], nextCursor: null });
-      mode = "history";
-    } else if (name.endsWith("：予約可能")) {
-      if (fault === "selection-write") await emitResponse(confirmPath, "POST", confirm, 201);
+      if (accepted && status === 201 && !controller.signal.aborted && !["json-unknown", "network-unknown", "missing-history"].includes(fault)) {
+        await emitResponse(confirmPath, "GET", { items: fault === "other-history" ? [historyItem("seed-reservation-other", "12"), added] : [initial, added], nextCursor: null });
+        mode = "history";
+      }
     }
   };
   Object.assign(page, {
@@ -171,7 +172,7 @@ function fixture(fault = "", changePost = () => {}) {
     cookies: async () => { if (fault === "cookie-jar") throw new Error(canary); return [{ ...self, domain: "127.0.0.1", expires: -1 }]; },
     route: async (pattern, handler) => { if (fault === "route") throw new Error(canary); assert.equal(pattern, "**/*"); routeHandler = handler; },
     newPage: async () => { if (fault === "page") throw new Error(canary); pages = [page]; return page; } };
-  return { input: { browser, context, session: seed.sessions.self, seed, signal: controller.signal }, events, forwarded, denied, controller, id,
+  return { input: { browser, context, session: seed.sessions.self, seed, signal: controller.signal }, events, forwarded, denied, controller, id, slotName,
     responsePending, resumeResponse: () => resumeResponse(),
     lateResponse: () => page.emit("response", lastResponse),
     late: () => emitResponse(confirmPath, "POST", confirm, 201),
@@ -185,12 +186,13 @@ function checkFixtureFunction(fn, selector) {
   }), true);
 }
 
-test("#941 finite success: navigation, explicit Preview200 then Confirm201 once, owner history +1, opaque handoff", async () => {
+test("#941 finite success: navigation, Slot selection auto-Preview200 then explicit Confirm201 once, owner history +1, opaque handoff", async () => {
   const f = fixture();
   assert.equal(await proveTrustedBookingDom(f.input), f.id);
-  assert.equal(f.events.filter(v => v === previewName).length, 1);
+  assert.equal(f.events.filter(v => v === f.slotName).length, 1);
   assert.equal(f.events.filter(v => v === confirmName).length, 1);
-  assert.ok(f.events.indexOf(previewName) < f.events.indexOf(confirmName));
+  assert.ok(f.events.indexOf(f.slotName) < f.events.indexOf(confirmName));
+  assert.ok(!f.events.includes("履歴を最新から再取得"));
   assert.deepEqual(f.forwarded.filter(v => v.startsWith("POST")), [`POST ${previewPath}`, `POST ${confirmPath}`]);
   await f.late(); assert.deepEqual(f.denied, [confirmPath]);
   await assert.rejects(proveTrustedBookingDom(f.input), { message: "TRUSTED_BOOKING_DOM_ASSERTION" });
@@ -200,7 +202,7 @@ test("#941 finite negative observations stop without retry/reload/reConfirm or s
   for (const fault of ["null-navigation", "null-post-response", "missing-asset", "selection-write", "early-confirm", "preview-403", "preview-slot", "preview-changes", "preview-token", "preview-token-format",
     "wrong-dom-classification", "extra-dom-change", "csrf-mismatch", "duplicate-preview", "duplicate-response", "other-origin", "response-origin", "redirect", "query",
     "navigation", "extra-navigation", "service-worker", "header-secret", "set-cookie", "secret-dom", "other-dom", "identity-body", "wrong-confirm-token", "wrong-request-origin", "wrong-request-csrf", "abort-headers", "id-empty", "id-null", "id-number", "id-other", "id-secret", "id-token", "id-missing",
-    "confirm-slot", "confirm-state", "confirm-classification", "confirm-extra", "confirm-409", "confirm-503", "confirm-200", "duplicate-confirm", "json-unknown", "network-unknown", "false-success", "stale-history", "other-history",
+    "confirm-slot", "confirm-state", "confirm-classification", "confirm-extra", "confirm-409", "confirm-503", "confirm-200", "duplicate-confirm", "json-unknown", "network-unknown", "false-success", "missing-history", "stale-history", "other-history",
     "abort-selection", "abort-preview", "abort-confirm", "abort-wait", "timeout-preview"]) {
     const f = fixture(fault), observations = [];
     f.input.observe = (kind, value) => { observations.push([kind, value]); };
@@ -210,7 +212,7 @@ test("#941 finite negative observations stop without retry/reload/reConfirm or s
       return true;
     });
     assert.ok(f.events.filter(v => v === confirmName).length <= 1, fault);
-    assert.ok(f.events.filter(v => v === previewName).length <= 1, fault);
+    assert.ok(f.events.filter(v => v === f.slotName).length <= 1, fault);
     assert.ok(f.forwarded.filter(v => v === `POST ${confirmPath}`).length <= 1, fault);
     if (fault.startsWith("preview-") || ["wrong-dom-classification", "extra-dom-change", "secret-dom", "csrf-mismatch"].includes(fault)) assert.ok(!f.events.includes(confirmName), fault);
     assert.equal(observations.filter(([kind]) => kind === "fault").length, 1, fault);
@@ -287,11 +289,11 @@ function unauthenticatedFixture(options = {}) {
   const node = { getAttribute: () => "false" };
   const document = { cookie: "", documentElement: { outerHTML: "<main>認証が必要です。</main>" },
     querySelector: selector => selector.includes("aria-pressed") ? null : node };
-  const controls = new Map(["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", previewName, confirmName]
+  const controls = new Map(["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", confirmName]
     .map(name => [name, true]));
   const texts = new Map(["#schedule-status", "#history-status", "#operation-status"].map(selector => [selector, guidance]));
   texts.set("#selection-status", "");
-  const lengths = new Map(["section ol li", ".slot", "#operation-content > *"].map(selector => [selector, 0]));
+  const lengths = new Map(["#history-content li", ".slot", "#operation-content > *"].map(selector => [selector, 0]));
   const emit = async (path, method = "GET", navigation = false) => {
     const url = path.startsWith("https:") ? path : bookingOrigin + path, api = path.startsWith("/api/");
     const requestHeaders = api ? { accept: "application/json", "sec-fetch-site": "same-origin" } : {};
@@ -899,9 +901,9 @@ test("#1002 stale DOM, unexpected assets/resources, duplicate response/request a
     { extra: [confirmPath, "POST"] }, { extra: [previewPath, "POST"] }, { extra: ["/favicon.ico"] },
     { extra: ["https://invalid.test/student"] }, { extra: [confirmPath] },
     { duplicateResponse: true }, { throwFetch: true }, { abortHeaders: true }, { networkFailure: true },
-    ...["section ol li", ".slot", "#operation-content > *"].map(selector => ({ dom: ({ lengths }) => lengths.set(selector, 1) })),
+    ...["#history-content li", ".slot", "#operation-content > *"].map(selector => ({ dom: ({ lengths }) => lengths.set(selector, 1) })),
     ...["#selection-status", "#schedule-status", "#history-status", "#operation-status"].map(selector => ({ dom: ({ texts }) => texts.set(selector, canary) })),
-    ...["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", previewName, confirmName]
+    ...["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", confirmName]
       .map(name => ({ dom: ({ controls }) => controls.set(name, false) })),
     ...["expectedStateToken", "csrfToken", "studentId", "reservationId", "token_hash", "seed-other", "private@example.test"]
       .map(value => ({ dom: ({ document }) => { document.documentElement.outerHTML = value; } })),
@@ -1015,7 +1017,7 @@ test("#992 absent Fetch Metadata at Preview, Confirm or both preserves one-shot 
     assert.equal(await proveTrustedBookingDom(f.input), f.id);
     assert.deepEqual(observations, expected);
     assert.deepEqual(f.forwarded, baseline.forwarded);
-    assert.equal(f.events.filter(v => v === previewName).length, 1);
+    assert.equal(f.events.filter(v => v === f.slotName).length, 1);
     assert.equal(f.events.filter(v => v === confirmName).length, 1);
     const saved = structuredClone(observations); f.lateResponse(); await f.late();
     assert.deepEqual(observations, saved);
@@ -1076,7 +1078,7 @@ test("#984 finite checkpoint/fault/write negatives retain only directly observed
     ["goto", "navigation", "driver", "unobserved"], ["heading", "navigation", "driver", "unobserved"],
     ["null-navigation", "navigation", "assertion", "unobserved"], ["missing-asset", "assets", "assertion", "unobserved"],
     ["month", "initial-ui", "driver", "unobserved"], ["initial-history", "initial-ui", "assertion", "unobserved"],
-    ["abort-selection", "selection", "abort", "unobserved"], ["timeout-preview", "preview", "timeout", "unobserved"],
+    ["abort-selection", "preview", "abort", "unobserved"], ["timeout-preview", "preview", "timeout", "unobserved"],
     ["wrong-dom-classification", "review", "assertion", "unobserved"],
     ["navigation", "preview", "navigation", "unobserved"], ["preview-403", "preview", "response", "unobserved"],
     ["preview-token", "preview", "unknown", "unobserved"],
@@ -1316,9 +1318,9 @@ test("#1073 UI-only rejects Cookie/DOM data residue, enabled controls and observ
     { cookie: true }, { enabledMonth: true },
     ...["#schedule-status", "#history-status", "#operation-status", "#selection-status"].map(selector =>
       ({ dom: ({ texts }) => texts.set(selector, canary) })),
-    ...["section ol li", ".slot", "#operation-content > *"].map(selector =>
+    ...["#history-content li", ".slot", "#operation-content > *"].map(selector =>
       ({ dom: ({ lengths }) => lengths.set(selector, 1) })),
-    ...["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", previewName, confirmName].map(name =>
+    ...["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ", confirmName].map(name =>
       ({ dom: ({ controls }) => controls.set(name, false) })),
     { dom: ({ document }) => { document.cookie = canary; } },
     ...["csrfToken", "expectedStateToken", "studentId", "reservationId", "seed-other", "seed-reservation-self",

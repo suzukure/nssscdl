@@ -21,24 +21,16 @@ selector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(selector)
 prefix = '.github/scripts/'
 actual = sorted(prefix + p.name for p in (repo / prefix).glob('test-*.sh'))
-counts = {'product-npm': 11, 'resume-human-pause': 26, 'claude': 11,
-          'deepinfra': 9, 'ai-developer-codex': 7, 'failure-evidence': 2, 'common': 2}
+counts = {'resume-human-pause': 26, 'claude': 11,
+          'deepinfra': 9, 'ai-developer-codex': 2, 'failure-evidence': 2, 'common': 2}
 assert {s: len(v) for s, v in selector.BASELINE.items()} == counts
-assert sum(counts.values()) == 68
+assert sum(counts.values()) == 52
 assert selector.EXTENSIONS == {
     'resume-human-pause': ('prepare-ai-resume-handoff', 'inspect-ai-handoff-ownership',
                            'consume-ai-resume-handoff'),
-    'product-npm': ('product-npm-bootstrap-preparation', 'product-npm-post-workload',
-                    'product-npm-production-session', 'product-runtime-staging', 'trusted-runtime-supply',
-                    'trusted-main-npm-bootstrap'),
-    'ai-developer-codex': ('select-' + 'codex-issue-model', 'extract-' + 'codex-exec-usage',
-                           'supervise-' + 'codex-exec-stream', 'validate-' + 'codex-usage-identity',
-                           'validate-' + 'codex-usage-stream', 'build-' + 'codex-usage-evidence',
-                           'systemd-transient-lifecycle', 'select-' + 'codex-usage-journal',
-                           'collect-' + 'codex-usage-evidence', 'extract-' + 'codex-rollout-usage'),
     'common': ('select-ai-workflow-fixtures', 'production-unreachable', 'plan-ai-workflow-shards')}
 inventory = sorted(p for values in selector.INVENTORY.values() for p in values)
-assert len(inventory) == len(set(inventory)) == 90
+assert len(inventory) == len(set(inventory)) == 58
 assert inventory == actual, 'Every current shell fixture must be registered exactly once'
 common_guard = prefix + 'test-production-unreachable.sh'
 assert common_guard in selector.INVENTORY['common']
@@ -84,41 +76,21 @@ cases = (
     ('collect-failure-evidence.py', {'failure-evidence'}),
     ('fixtures/failure-evidence-654.json', {'failure-evidence'}),
     ('deepinfra-usage-ledger.py', {'deepinfra'}),
-    ('prepare-product-npm.py', {'product-npm'}),
-    ('product-npm-session-runtime.py', {'product-npm'}),
-    ('product-npm-session-probe.js', {'product-npm'}),
-    ('product-runtime-staging.py', {'product-npm'}),
-    ('trusted-runtime-supply.py', {'product-npm'}),
-    ('trusted-main-runtime-supply-proof.py', {'product-npm'}),
-    ('test-ai-developer-branch-freshness.sh', {'ai-developer-codex'}),
     ('evaluate-codex-diff-gate.sh', {'ai-developer-codex', 'claude'}),
-    ('classify-ai-developer-decision-marker.sh', {'ai-developer-codex'}),
-    ('select-codex-issue-model.py', {'ai-developer-codex'}),
-    ('extract-codex-rollout-usage.py', {'ai-developer-codex'}),
-    ('extract-codex-exec-usage.py', {'ai-developer-codex'}),
-    ('supervise-codex-exec-stream.py', {'ai-developer-codex'}),
-    ('validate-codex-usage-identity.py', {'ai-developer-codex'}),
-    ('validate-codex-usage-stream.py', {'ai-developer-codex'}),
-    ('build-codex-usage-evidence.py', {'ai-developer-codex'}),
-    ('systemd-transient-lifecycle.py', {'ai-developer-codex'}),
-    ('select-codex-usage-journal.py', {'ai-developer-codex'}),
-    ('collect-codex-usage-evidence.py', {'ai-developer-codex'}),
-    ('codex-issue-model-policy.json', {'ai-developer-codex'}),
     ('build-review-context.sh', {'ai-developer-codex', 'claude'}),
     ('classify-claude-review-risk.sh', {'claude'}),
     ('parse-ai-resume-command.sh', {'resume-human-pause'}),
     ('prepare-ai-resume-handoff.sh', {'resume-human-pause'}),
     ('inspect-ai-handoff-ownership.sh', {'resume-human-pause'}),
     ('consume-ai-resume-handoff.sh', {'resume-human-pause'}),
-    ('codex-network-boundary.py', {'ai-developer-codex', 'product-npm'}),
     ('build-development-context.py', {'ai-developer-codex', 'failure-evidence'}),
 )
 for name, suites in cases:
     selected([prefix + name], suites)
-# Unrelated helper changes run the common guard without the heavy Product npm suite.
+# Unrelated helper changes run only the relevant suite and common guards.
 light = selected([prefix + 'deepinfra-usage-ledger.py'], {'deepinfra'})
-assert 'product-npm' not in light['suites']
-assert not set(light['fixtures']) & set(selector.INVENTORY['product-npm'])
+assert len(light['fixtures']) == 14
+assert not set(light['fixtures']) & set(selector.INVENTORY['ai-developer-codex'])
 pause_suites = {'resume-human-pause', 'ai-developer-codex', 'claude'}
 for name in ('create-human-pause', 'human-pause-record', 'list-human-pause-records',
              'validate-human-pause-record-graph', 'decompose-human-pause-record-graph',
@@ -127,17 +99,17 @@ for name in ('create-human-pause', 'human-pause-record', 'list-human-pause-recor
              'format-human-pause-notification', 'notify-human'):
     selected([prefix + name + '.sh'], pause_suites)
 # Workflow changes must include the suites whose dormant guards scan all workflows.
-workflow_suites = pause_suites | {'deepinfra', 'product-npm', 'failure-evidence'}
+workflow_suites = pause_suites | {'deepinfra', 'failure-evidence'}
 assert selected(['.github/workflows/claude-review.yml'], workflow_suites)['fixtures'] == actual
-assert selected(['.github/workflows/claude-review.yml', prefix + 'prepare-product-npm.py'],
+assert selected(['.github/workflows/claude-review.yml', prefix + 'deepinfra-usage-ledger.py'],
                 workflow_suites)['fixtures'] == actual
 for workflow in (repo / '.github/workflows').glob('*.yml'):
     result = selector.select(repo, encode([workflow.relative_to(repo).as_posix()]))
     check_record(result)
     assert result['fixtures'] == actual, ('workflow guard omitted', workflow, result)
-paths = [prefix + 'deepinfra-usage-ledger.py', prefix + 'prepare-product-npm.py',
-         prefix + 'codex-network-boundary.py']
-expected = selected(paths, {'deepinfra', 'product-npm', 'ai-developer-codex'})
+paths = [prefix + 'deepinfra-usage-ledger.py', prefix + 'parse-ai-resume-command.sh',
+         prefix + 'evaluate-codex-diff-gate.sh']
+expected = selected(paths, {'deepinfra', 'resume-human-pause', 'ai-developer-codex', 'claude'})
 assert selector.select(repo, encode(paths[::-1] + paths)) == expected
 assert selector.select(repo, encode(paths)) == expected
 
@@ -149,12 +121,12 @@ for suite, fixtures in selector.INVENTORY.items():
         else:
             assert fixture in selected([fixture], {suite})['fixtures']
 changed_fixture = prefix + 'test-claude-review-workflow.sh'
-assert changed_fixture in selected([changed_fixture, prefix + 'prepare-product-npm.py'],
-                                    {'claude', 'product-npm'})['fixtures']
+assert changed_fixture in selected([changed_fixture, prefix + 'deepinfra-usage-ledger.py'],
+                                    {'claude', 'deepinfra'})['fixtures']
 
 for path in ('.github/workflows/ai-workflow-regression.yml', selector.SELF, selector.SELF_TEST):
     full(encode([path]), 'global_boundary')
-    full(encode([path, prefix + 'prepare-product-npm.py']), 'global_boundary')
+    full(encode([path, prefix + 'deepinfra-usage-ledger.py']), 'global_boundary')
 for path in (prefix + 'unknown.sh', prefix + 'test-new.sh',
              'docs/00_requirements/01_Introduction.md', 'docs/diagrams/README.md',
              'docs/30_operations/ai-development-workflow.md',
@@ -162,13 +134,37 @@ for path in (prefix + 'unknown.sh', prefix + 'test-new.sh',
              '.codex/config.toml', 'nested/.claude/settings.json', 'nested/.mcp.json',
              '.github/workflows/new.yml', prefix + 'new-helper.py', 'src/CLAUDE.md'):
     full(encode([path]), 'unmapped_path')
-    full(encode([prefix + 'prepare-product-npm.py', path]), 'unmapped_path')
+    full(encode([prefix + 'deepinfra-usage-ledger.py', path]), 'unmapped_path')
+# Retired helper paths and removed fixtures must trigger full regression.
+for name in (
+    'prepare-product-npm.py',
+    'product-npm-session-runtime.py',
+    'product-npm-session-probe.js',
+    'product-runtime-staging.py',
+    'trusted-runtime-supply.py',
+    'trusted-main-runtime-supply-proof.py',
+    'test-ai-developer-branch-freshness.sh',
+    'classify-ai-developer-decision-marker.sh',
+    'select-codex-issue-model.py',
+    'extract-codex-rollout-usage.py',
+    'extract-codex-exec-usage.py',
+    'supervise-codex-exec-stream.py',
+    'validate-codex-usage-identity.py',
+    'validate-codex-usage-stream.py',
+    'build-codex-usage-evidence.py',
+    'systemd-transient-lifecycle.py',
+    'select-codex-usage-journal.py',
+    'collect-codex-usage-evidence.py',
+    'codex-issue-model-policy.json',
+    'codex-network-boundary.py',
+):
+    full(encode([prefix + name]), 'unmapped_path')
+    full(encode([prefix + name, prefix + 'deepinfra-usage-ledger.py']), 'unmapped_path')
 
 # Trigger-excluded paths cannot force a mixed PR to full; an empty domain fails closed.
-# Compose the helper name so the common guard retains its exact inventory-only rule.
-product = selected(['.github/README.md', prefix + 'product-' + 'npm-orchestrator.py',
-                    prefix + 'test-product-npm-post-workload.sh'], {'product-npm'})
-assert len(product['fixtures']) == 22
+claude = selected(['.github/README.md', prefix + 'classify-claude-review-risk.sh',
+                   prefix + 'test-claude-review-workflow.sh'], {'claude'})
+assert len(claude['fixtures']) == 16
 selected(['README.md', prefix + 'deepinfra-usage-ledger.py'], {'deepinfra'})
 for path in ('.github/README.md', 'README.md', 'src/product.py',
              'docs/diagrams/other.md', 'AGENTS.md.bak', 'src/notCLAUDE.md',
@@ -187,7 +183,7 @@ for name in ('.claude', '.codex'):
 for pattern in ('**/*.py', '.github/*/**', '**/nested/CLAUDE.md', '!README.md',
                 'docs/[ab].md', '**/.codex/*', 'foo+bar', '', None):
     with patch.object(selector, 'TRIGGER_PATTERNS', selector.TRIGGER_PATTERNS + (pattern,)):
-        full(encode([prefix + 'prepare-product-npm.py']), 'mapping_conflict')
+        full(encode([prefix + 'deepinfra-usage-ledger.py']), 'mapping_conflict')
 
 # Framing/UTF-8/path violations never produce selected or echo rejected input.
 for data in (b'\xff\0', b'/absolute\0', b'../outside\0', b'a/../b\0',
@@ -202,29 +198,29 @@ with tempfile.TemporaryDirectory() as temporary:
     scripts.mkdir(parents=True)
     for fixture in actual:
         (root / fixture).touch()
-    selected([prefix + 'prepare-product-npm.py'], {'product-npm'}, root)
+    selected([prefix + 'deepinfra-usage-ledger.py'], {'deepinfra'}, root)
     extra = prefix + 'test-unregistered.sh'
     (root / extra).touch()
     full(encode([extra]), 'inventory_mismatch', root, sorted(actual + [extra]))
-    full(encode([prefix + 'prepare-product-npm.py']), 'inventory_mismatch', root,
+    full(encode([prefix + 'deepinfra-usage-ledger.py']), 'inventory_mismatch', root,
          sorted(actual + [extra]))
     (root / extra).unlink()
-    missing = prefix + 'test-npm-offline-ci.sh'
+    missing = prefix + 'test-deepinfra-usage-ledger.sh'
     (root / missing).unlink()
     remaining = [p for p in actual if p != missing]
     full(encode([missing]), 'inventory_mismatch', root, remaining)
     (root / missing).mkdir()
-    full(encode([prefix + 'prepare-product-npm.py']), 'inventory_mismatch', root)
+    full(encode([prefix + 'deepinfra-usage-ledger.py']), 'inventory_mismatch', root)
     (root / missing).rmdir()
     (root / missing).symlink_to(source)
-    full(encode([prefix + 'prepare-product-npm.py']), 'inventory_mismatch', root)
+    full(encode([prefix + 'deepinfra-usage-ledger.py']), 'inventory_mismatch', root)
     (root / missing).unlink()
     (root / missing).touch()
     (root / common_guard).unlink()
     full(encode([prefix + 'deepinfra-usage-ledger.py']), 'inventory_mismatch', root,
          [p for p in actual if p != common_guard])
     (root / common_guard).touch()
-    full(encode([prefix + 'prepare-product-npm.py']), 'inventory_unavailable',
+    full(encode([prefix + 'deepinfra-usage-ledger.py']), 'inventory_unavailable',
          root / 'absent', [])
     # Shell metacharacters, newline, spaces, and glob are literal path data.
     sentinel = root / 'EXECUTED'
@@ -235,8 +231,8 @@ with tempfile.TemporaryDirectory() as temporary:
     assert not sentinel.exists()
 
 # Contradictory/empty suite mappings, duplicate primary membership, and exceptions.
-data = encode([prefix + 'prepare-product-npm.py'])
-for extra in ((prefix + 'prepare-product-npm.py', ('deepinfra',)),
+data = encode([prefix + 'deepinfra-usage-ledger.py'])
+for extra in ((prefix + 'deepinfra-usage-ledger.py', ('claude',)),
               (prefix + 'other.py', ('unknown-suite',)),
               (prefix + 'other.py', ()),
               (prefix + 'other.py', ('deepinfra', 'deepinfra')),
@@ -247,7 +243,7 @@ for extra in ((prefix + 'prepare-product-npm.py', ('deepinfra',)),
 for mutation in ('duplicate', 'empty', 'unknown', 'swapped'):
     broken = copy.deepcopy(selector.INVENTORY)
     if mutation == 'duplicate':
-        broken['common'] += (broken['product-npm'][0],)
+        broken['common'] += (broken['deepinfra'][0],)
     elif mutation == 'empty':
         broken['common'] = ()
     elif mutation == 'unknown':
@@ -305,7 +301,7 @@ def assert_dormant(text):
 
 selector_text = source.read_text()
 assert_dormant(selector_text)
-for executable in ('os.system(PATH_SUITES[0][0])', 'eval(INVENTORY["product-npm"][0])',
+for executable in ('os.system(PATH_SUITES[0][0])', 'eval(INVENTORY["deepinfra"][0])',
                    '__import__("subprocess").run([PATH_SUITES[0][0]])'):
     try:
         assert_dormant(selector_text + '\n' + executable + '\n')
@@ -327,5 +323,5 @@ assert 'fixtures=(.github/scripts/test-*.sh)' in regression
 assert "selector.write_bytes(git('show', base + ':' + prefix + 'select-ai-workflow-fixtures.py'))" in regression
 assert "[sys.executable, '-B', str(selector), '--repo-root', str(root)]" in regression
 assert 'for fixture in "${fixtures[@]}"; do' in regression
-print('AI workflow fixture selector tests passed (68 baseline + #1097/#1100 Prepared extensions = 90).')
+print('AI workflow fixture selector tests passed (52 baseline + 6 extensions = 58).')
 PY

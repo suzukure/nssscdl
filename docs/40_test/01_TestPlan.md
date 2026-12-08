@@ -136,6 +136,19 @@ Release前の `TC-NF-901-01` はCloud Browser Labまたは同等のVirtual / rem
 
 #1106は同testでcompiler子process限定のcache抑止と、同じtemporaryからseedのempty検査への接続、準備拒否後の入力解放・outer固定通知を有限検証する。実compiler／Node pipeの部分証拠と、合成effectsによる所有・停止回帰を区別し、実unit／Browser／D1は起動しない。詳細は上記READMEの同節を正とし、Gate・製品AC/TC・実操作Goは不変更。
 
+#1160は同testの有限effectsで、共有D1準備の工程別失敗、disposeの二次失敗、
+観測欠落／中断、秘密非反射とcapture後のBrowser／Worker非到達を確認する。
+単発診断の起動条件と結果の扱いは上記READMEの#1160節を正とする。
+
+#1162は、固定PATHにNode.jsがない条件で共有D1 migrationの固定JS入口を起動する有限子プロセス試験と、
+通常Operator・正式証明の予約Workerの起動引数／環境／PID・PGID／失敗時停止の有限回帰を対象とする。
+起動契約と実機診断の条件は上記READMEの#1162節を正とする。製品AC・TCおよびGateの判定条件は維持する。
+
+#1164は同testの有限fixtureで、D1引渡しからBrowser／Workerの初期表示までの工程別観測、
+主処理と終了処理の二重失敗、突然死・欠測・破損、秘密非反射、Preview／Confirm POST非到達、
+既存経路の回帰を確認する。対象HEAD・実機単発Go・診断結果の扱いは上記READMEの#1164節を正とする。
+#1108の統合評価や既存AC→TC・Gateの判定に対する追加の実証は含まない。
+
 構成・Browser state・隔離proofの正本は `../20_detailed_design/01_StudentReservationApplication.md` §9.1〜3とする。評価専用HTTPS入口、isolated D1、trusted seed、実Production Guardを使い、default Workerの503を維持する。#894でread-only Calendar / List / 本人履歴の非公開表示部品とbuildを実装する。#896はCSRF取得GETのSession branchだけを未公開Adapterとして実装し、既存Guard・共有生成式・preauth fail-closed・安全なResponseのUnit / HTTP / isolated local D1試験を追加する（証明範囲は `../../tests/README.md`）。静的WebのHTTPS配信 / read-only DOM compositionは#922で準備し、正式normal単発Run #38025821104で部分実証した。#926は単一予約Preview / Confirm UIをsynthetic fetch / structural DOMで検証し、unsafe POSTを既存read-only評価Workerへ接続しない。actual isolated HTTP / D1 Commitを伴うPreview / Confirm、Production preauth / Auth flowと以下Gate全体は後続検証の責務である。
 
 #928の非公開factoryは既存D1 / HTTP部品のsynthetic compositionだけを検証する。対象fixture・既存TCへの部分証拠対応は `../../tests/README.md` の#928節を参照する。実local D1 migration / atomic Commit / 読取照合 / 失敗後cleanupは#931、Worker activationは#929、実Chrome / 通信は#930の責務とし、#928の完了をこれらのPassへ読み替えない。
@@ -190,7 +203,7 @@ Release前の `TC-NF-901-01` はCloud Browser Labまたは同等のVirtual / rem
 | 保証対象 | 必要な検証層・因果境界 |
 | --- | --- |
 | 正常1予約の統合証拠 | 同じ本人・対象buildでUI Preview→明示Confirm一回→本人History→対応DB readbackを一つの統合シナリオとして証明する。Confirmで生成された同じ予約IDをHistory / readbackで照合し、独立した正常試験の寄せ集めで代替しない。GuardとReservation / Occupancy / 再分類 / Audit / Intent / Outbox等の原子性は実D1結合で厳密に評価する。Transactionの正本は `../10_basic_design/05_BookingAndConcurrency.md` §5と `../20_detailed_design/02_StudentReservationD1.md` とし、競合時は先行Commitと後続拒否の対応を明示する。 |
-| 拒否操作とDB不変 | 401 / 403 / 409等の認証・認可とBrowser UI停止をAPI / Browserで確認し、未書込み・DB不変を同じ拒否操作に紐付くbefore / after D1 snapshot・schema / integrity確認で評価する。異なる層を使う場合もHEAD / build / config / fixture、actor、operation correlation、readbackの前提・採取時刻を対応付ける。競合では先行Commitを反映した比較基準と後続拒否操作を区別する。全19表を全Browser requestと常に同一Invocationへ連結すること自体は必須としないが、不変性の保証を省略したり無関係な結果で補ったりしない。既存helperの同一Invocation・停止後readback・cleanup等の成功条件は変更しない。 |
+| 拒否操作とDB不変 | 401 / 403 / 409等の認証・認可とBrowser UI停止をAPI / Browserで確認し、未書込み・DB不変を同じ拒否操作に紐付くbefore / after D1 snapshot・schema / integrity確認で評価する。異なる層を使う場合もHEAD / build / config / fixture、actor、operation correlation、readbackの前提・採取時刻を対応付ける。競合では先行Commitを反映した比較基準と後続拒否操作を区別する。全表（現行22表）を全Browser requestと常に同一Invocationへ連結すること自体は必須としないが、不変性の保証を省略したり無関係な結果で補ったりしない。既存helperの同一Invocation・停止後readback・cleanup等の成功条件は変更しない。 |
 | Browser固有の証拠 | Cookie、失効時表示、未認証レスポンス等は実Browserの代表試験を維持し、API / D1だけでは代替しない。401を受けた画面の安全な停止、未承認書込み・再送・秘密漏洩がないことを確認する。Playwright `response.text()` の内部RPC / terminal callback取得完了そのものを本体REQ / ACの必須業務結果へ自動追加しないが、必須HTTP code / headers / body contractを免除しない。keyboard / focus / 320 CSS pxもGate Aに残す。 |
 | 実行安全性の証拠 | 製品合否とは別に、run-owned資産、一時秘密・権限、Production / Providerとの分離、厳格sandbox / TLS、未知停止のfail-closed、資産の保持 / 片付け / 廃棄を判定する。自己申告やephemeral runnerだけでcleanup完了とはせず、観測可能な所有・残存検証と環境の信頼できる廃棄 / 隔離根拠を残す。未確認なら実行安全側を未証明と記録し、製品の局所成功で補わない。 |
 

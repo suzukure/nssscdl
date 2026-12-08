@@ -13,10 +13,10 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
   try {
     const db = env.AUTH_DB;
     const validation = { authSql: env.AUTH_INTEGRITY_SQL, reservationScans: env.RESERVATION_INTEGRITY_SCANS };
-    expect([...env.AUTH_MIGRATIONS, ...env.RESERVATION_MIGRATIONS].map((m: { name: string }) => m.name.slice(0, 4)))
-      .toEqual(Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(4, "0")));
+    expect([...env.AUTH_MIGRATIONS, ...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS].map((m: { name: string }) => m.name.slice(0, 4)))
+      .toEqual(Array.from({ length: 13 }, (_, index) => String(index + 1).padStart(4, "0")));
     stage = "apply-reservation-migrations";
-    await applyD1Migrations(db, env.RESERVATION_MIGRATIONS);
+    await applyD1Migrations(db, [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS]);
     stage = "trusted-seed";
     const seed = await seedTrustedStudents(db, validation);
     const origin = "https://nssscdl.test";
@@ -89,6 +89,7 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
     ].map(async (table) => await db.prepare("SELECT count(*) AS n FROM " + table).first<number>("n")));
     const confirms = () => trace.filter((call) => call.method === "POST" && call.path === confirmPath).map((call) => call.status);
     const previews = () => trace.filter((call) => call.method === "POST" && call.path === previewPath).map((call) => call.status);
+    const historyReads = () => trace.filter((call) => call.method === "GET" && call.path === confirmPath).map((call) => call.status);
 
     stage = "initial-month";
     await controller.loadMonth(seed.month);
@@ -106,8 +107,7 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
     stage = "initial-month-counts";
     expect(await counts()).toEqual([2, 4, 0, 0, 0]);
     stage = "first-preview";
-    controller.select(slotId);
-    await controller.preview();
+    await controller.select(slotId);
     expect(controller.state.operation).toBe("review");
     expect(controller.state.preview).toEqual({
       slot: { slotId, startsAt: seed.date + "T10:00:00+09:00", endsAt: seed.date + "T11:00:00+09:00" },
@@ -129,7 +129,7 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
     expect(controller.state.preview).toBeNull();
     expect(controller.state.confirmed).toBeNull();
     expect(controller.state.operation).toBe("idle");
-    expect(controller.state.operationMessage.includes("再Preview")).toBe(true);
+    expect(controller.state.operationMessage).toContain("状態が変わりました");
     expect(await digest()).toBe(afterFixtureChange);
     expect(await counts()).toEqual(beforeRejectedCounts);
     await checkTrustedSeedIntegrity(db, validation);
@@ -146,13 +146,13 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
     expect(confirms()).toEqual([409]);
 
     stage = "second-preview";
-    controller.select(slotId);
-    await controller.preview();
+    await controller.select(slotId);
     expect(controller.state.operation).toBe("review");
     expect(controller.state.preview?.previewClassification).toBe("standard");
     expect(previews()).toEqual([200, 200]);
     expect(trace.filter((call) => call.method === "GET" && call.path === csrfPath).length).toBe(2);
     expect(confirms()).toEqual([409]);
+    expect(historyReads()).toEqual([]);
 
     stage = "explicit-confirm";
     await controller.confirm();
@@ -163,7 +163,10 @@ it("[#1081 / TC-F-003-01,05 / TC-F-005-01 / TC-NF-914-04 partial] joins Controll
     expect(controller.state.confirmed?.reservation.classification).toBe("standard");
 
     stage = "owner-history";
-    await controller.loadHistory();
+    await vi.waitFor(() => {
+      expect(historyReads()).toEqual([200]);
+      expect(controller.state.historyLoading).toBe(false);
+    }, { timeout: 5_000, interval: 20 });
     expect(controller.state.history.items.filter((item) => item.reservationId === id)).toHaveLength(1);
     expect(controller.state.history.items.some((item) => item.reservationId === "seed-reservation-other")).toBe(false);
 

@@ -57,8 +57,8 @@ MOCK_PR_COMMENTS="$(jq -cn --arg pause "$pause_body" --arg other_pr "$other_pr_b
 ')"
 MOCK_ISSUE_COMMENTS="$(jq -cn --arg issue "$issue_body" '[[{id:201, body:$issue, performed_via_github_app:{id:99}, created_at:"2026-09-14T00:00:00Z", updated_at:"2026-09-14T00:00:00Z"}]]')"
 MOCK_EMPTY_COMMENTS='[[]]'
-MOCK_MISSING_TIMESTAMP="$(jq -cn --arg pause "$pause_body" '[[{id:301, body:$pause, performed_via_github_app:{id:99}, created_at:"2026-09-14T00:00:00Z"}]]')"
-MOCK_NON_STRING_TIMESTAMP="$(jq -cn --arg pause "$pause_body" '[[{id:302, body:$pause, performed_via_github_app:{id:99}, created_at:123, updated_at:"2026-09-14T00:00:00Z"}]]')"
+MOCK_MISSING_TIMESTAMP="$(jq -c 'map(map(.body |= sub("pr:37"; "issue:39"))) | .[1][0] |= del(.updated_at)' <<< "$MOCK_PR_COMMENTS")"
+MOCK_NON_STRING_TIMESTAMP="$(jq -c 'map(map(.body |= sub("pr:37"; "issue:40"))) | .[0][1].created_at = 123' <<< "$MOCK_PR_COMMENTS")"
 export MOCK_PR_COMMENTS MOCK_ISSUE_COMMENTS MOCK_EMPTY_COMMENTS MOCK_MISSING_TIMESTAMP MOCK_NON_STRING_TIMESTAMP
 
 bash "$helper" owner/repo 36 37 99 > "$test_dir/pr.json"
@@ -81,13 +81,13 @@ jq -e '.target == "issue:38" and .records == []' "$test_dir/empty.json" > /dev/n
 
 # Timestamp fields establish the immutable-comment boundary. Missing and
 # non-string values are unverifiable API shapes and must fail closed.
-if bash "$helper" owner/repo 39 - 99 > "$test_dir/missing-timestamp.json" 2>&1; then
-  echo 'Expected missing timestamp API shape to fail closed.' >&2
-  exit 1
-fi
-if bash "$helper" owner/repo 40 - 99 > "$test_dir/non-string-timestamp.json" 2>&1; then
-  echo 'Expected non-string timestamp API shape to fail closed.' >&2
-  exit 1
-fi
+for issue in 39 40; do
+  if bash "$helper" owner/repo "$issue" - 99 > "$test_dir/invalid.json" 2> "$test_dir/invalid.err"; then
+    echo "Expected invalid timestamp API shape for issue $issue to fail closed." >&2
+    exit 1
+  fi
+  test ! -s "$test_dir/invalid.json"
+  grep -Fxq 'list-human-pause-records: コメントAPIのtimestamp形式が不正です' "$test_dir/invalid.err"
+done
 
 echo 'list-human-pause-records tests passed.'

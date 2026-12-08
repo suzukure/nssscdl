@@ -247,16 +247,16 @@ export async function proveUnauthenticatedBookingDom({ context, fixture, signal,
     await step(() => page.getByRole("heading", { name: "生徒の予定・本人履歴", exact: true }).waitFor({ timeout }));
     faultStage = "dom-ui";
     const inspectDom = async () => {
-      await step(() => page.waitForFunction(() => ["#schedule-content", "section ol", "#operation-content"]
+      await step(() => page.waitForFunction(() => ["#schedule-content", "#history-content", "#operation-content"]
         .every(selector => document.querySelector(selector)?.getAttribute("aria-busy") === "false"), undefined, { timeout }));
       for (const selector of ["#schedule-status", "#history-status", "#operation-status"])
         require(await step(() => page.locator(selector).textContent()) === guidance);
-      for (const selector of ["section ol li", ".slot", "#operation-content > *"])
+      for (const selector of ["#history-content li", ".slot", "#operation-content > *"])
         require(await step(() => page.locator(selector).count()) === 0);
       require(await step(() => page.locator("#selection-status").textContent()) === "");
       require(await step(() => page.locator("#schedule-month").isDisabled()));
       for (const name of ["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ",
-        "選択枠の予約内容をPreview", "内容を確認して予約を確定"])
+        "予約する"])
         require(await step(() => page.getByRole("button", { name, exact: true }).isDisabled()));
       require(await step(() => page.evaluate(() => {
         const html = document.documentElement.outerHTML;
@@ -294,6 +294,7 @@ export async function proveUnauthenticatedBookingDom({ context, fixture, signal,
 export async function proveTrustedBookingDom({ browser, context, session, seed, signal, observe }) {
   let reason, terminal = false, observerClosed = false, page, phase = "initial", navigationCount = 0;
   const requests = new Map(), responses = new Map(), seenAssets = new Map();
+  let confirmResponseSeen = false, synchronizedHistoryRequest;
   let previewCount = 0, confirmCount = 0, csrfCount = 0, expectedToken, writeLevel = 0;
   let rejectStopped;
   const stopped = new Promise((_, reject) => { rejectStopped = reject; });
@@ -399,6 +400,10 @@ export async function proveTrustedBookingDom({ browser, context, session, seed, 
           check(method === "GET" && (assets.has(url.pathname) || url.pathname === "/favicon.ico" || url.pathname === confirmPath || url.pathname === csrfPath ||
             /^\/api\/me\/schedule-months\/\d{4}-(0[1-9]|1[0-2])$/.test(url.pathname)));
           if (url.pathname === csrfPath) check(phase === "preview" && ++csrfCount === 1);
+          if (url.pathname === confirmPath && confirmCount === 1) {
+            check(confirmResponseSeen && (phase === "confirm" || phase === "history") && !synchronizedHistoryRequest);
+            synchronizedHistoryRequest = request;
+          }
           if (request.isNavigationRequest()) check(url.pathname === "/student" && phase === "initial");
         }
         alive(); // In particular, abort during request-header observation cannot forward a write.
@@ -420,7 +425,10 @@ export async function proveTrustedBookingDom({ browser, context, session, seed, 
         responses.set(request, response);
         if (assets.has(identity.path)) seenAssets.set(identity.path, response);
         if (identity.method === "POST") check(response.status() === (identity.path === previewPath ? 200 : 201));
-        if (identity.path === confirmPath && identity.method === "POST") write("response-201");
+        if (identity.path === confirmPath && identity.method === "POST") {
+          confirmResponseSeen = true;
+          write("response-201");
+        }
       } catch { stop("RESPONSE"); }
     });
     const settled = selector => step(() => page.waitForFunction(selector =>
@@ -459,23 +467,21 @@ export async function proveTrustedBookingDom({ browser, context, session, seed, 
       check(asset?.status() === 200 && headers["content-type"].startsWith(mime) && headers["cache-control"] === "no-store" && !headers["set-cookie"]);
     }
     entered("initial-ui");
-    await settled("#schedule-content"); await settled("section ol");
+    await settled("#schedule-content"); await settled("#history-content");
     await step(() => page.locator("#schedule-month").fill(seed.month, { timeout }));
     await click("この月を取得"); await settled("#schedule-content");
     const historyText = item => [intervalLabel(item), "予約状態：予約済み", "欠席状態：なし", "現在の区分：標準"].join("");
     const initialHistory = expectedHistory(seed, "self");
-    check(await step(() => page.locator("section ol li").allTextContents()).then(v => isDeepStrictEqual(v, initialHistory.items.map(historyText))));
+    check(await step(() => page.locator("#history-content li").allTextContents()).then(v => isDeepStrictEqual(v, initialHistory.items.map(historyText))));
     check(await step(() => page.getByRole("button", { name: "履歴の次ページ", exact: true }).isDisabled()));
-    check(await step(() => page.getByRole("button", { name: "内容を確認して予約を確定", exact: true }).isDisabled()));
+    check(await step(() => page.getByRole("button", { name: "予約する", exact: true }).isDisabled()));
     await safeDom();
     entered("selection");
-    await click(`${intervalLabel(slot)}：予約可能`);
-    check(await step(() => page.locator("#selection-status").textContent()).then(v => v.includes("予約は確定していません")));
     check(previewCount === 0 && confirmCount === 0 && csrfCount === 0);
-    check(await step(() => page.getByRole("button", { name: "内容を確認して予約を確定", exact: true }).isDisabled()));
     entered("preview");
     phase = "preview";
-    const previewBody = await observeClick("選択枠の予約内容をPreview", previewPath, "POST", 200);
+    const previewBody = await observeClick(`${intervalLabel(slot)}：予約可能`, previewPath, "POST", 200);
+    check(await step(() => page.locator("#selection-status").textContent()).then(v => v.includes("予約は確定していません")));
     const parsed = parsePreview(previewBody, slot);
     check(/^v1\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(parsed.token)); // Existing Confirm preparation format.
     check(isDeepStrictEqual(parsed.view, { slot: { slotId: slot.slotId, startsAt: slot.startsAt, endsAt: slot.endsAt }, previewClassification: "standard", classificationChanges: [] }));
@@ -488,11 +494,11 @@ export async function proveTrustedBookingDom({ browser, context, session, seed, 
     entered("review");
     await step(() => assertBookingReviewDom(page, parsed.view, parsed.view.previewClassification, step), "unknown"); await safeDom();
     check(previewCount === 1 && confirmCount === 0);
-    check(!await step(() => page.getByRole("button", { name: "内容を確認して予約を確定", exact: true }).isDisabled()));
+    check(!await step(() => page.getByRole("button", { name: "予約する", exact: true }).isDisabled()));
     expectedToken = parsed.token; // Enable the only write after all review assertions.
     entered("confirm");
     phase = "confirm";
-    const confirmBody = await observeClick("内容を確認して予約を確定", confirmPath, "POST", 201);
+    const confirmBody = await observeClick("予約する", confirmPath, "POST", 201);
     const confirmed = parseConfirm(confirmBody, slot), reservationId = confirmed.reservation.reservationId;
     check(reservationId !== "seed-reservation-self" && reservationId !== "seed-reservation-other" && secrets.every(s => !reservationId.includes(s)));
     check(isDeepStrictEqual(confirmBody, { reservation: { reservationId, startsAt: slot.startsAt, endsAt: slot.endsAt,
@@ -501,15 +507,17 @@ export async function proveTrustedBookingDom({ browser, context, session, seed, 
     await settled("#operation-content"); await settled("#schedule-content");
     await step(() => assertBookingReviewDom(page, confirmed, confirmed.reservation.classification, step), "unknown");
     check(await step(() => page.locator("#operation-status").textContent()).then(v => v === "予約済みです。メールの配送完了を表すものではありません。"));
-    check(await step(() => page.getByRole("button", { name: "内容を確認して予約を確定", exact: true }).isDisabled()));
-    check(await step(() => page.locator(".slot.reserved_by_me").allTextContents()).then(v => v.includes(`${intervalLabel(slot)}：本人予約済み／標準`)));
+    check(await step(() => page.getByRole("button", { name: "予約する", exact: true }).isDisabled()));
+    check(await step(() => page.locator(".slot.reserved_by_me").allTextContents()).then(v => v.includes(`今回予約：${intervalLabel(slot)}：本人予約済み／標準`)));
     entered("history");
     phase = "history";
-    const history = await observeClick("履歴を最新から再取得", confirmPath, "GET", 200);
+    await settled("#history-content");
+    const historyResponse = responses.get(synchronizedHistoryRequest);
+    check(historyResponse);
+    const history = await api(historyResponse, confirmPath, "GET", 200);
     const expectedItems = [...initialHistory.items, { ...confirmed.reservation, attendanceState: "none" }];
     check(isDeepStrictEqual(history, { items: expectedItems, nextCursor: null })); // startsAt DESC: 11:00 then 10:00.
-    await settled("section ol");
-    check(await step(() => page.locator("section ol li").allTextContents()).then(v => isDeepStrictEqual(v, expectedItems.map(historyText))));
+    check(await step(() => page.locator("#history-content li").allTextContents()).then(v => isDeepStrictEqual(v, expectedItems.map(historyText))));
     await safeDom(); alive(); check(previewCount === 1 && confirmCount === 1);
     entered("handoff");
     entered("complete");
@@ -668,16 +676,16 @@ export async function proveUnauthenticatedBookingUi({ context, fixture, signal }
       requests.get(request) === "/student" && response === navigation));
     await step(() => page.getByRole("heading", { name: "生徒の予定・本人履歴", exact: true }).waitFor({ timeout }));
     const inspectDom = async () => {
-      await step(() => page.waitForFunction(() => ["#schedule-content", "section ol", "#operation-content"]
+      await step(() => page.waitForFunction(() => ["#schedule-content", "#history-content", "#operation-content"]
         .every(selector => document.querySelector(selector)?.getAttribute("aria-busy") === "false"), undefined, { timeout }));
       for (const selector of ["#schedule-status", "#history-status", "#operation-status"])
         demand(await step(() => page.locator(selector).textContent()) === "認証が必要です。認証後に画面を開き直してください。");
-      for (const selector of ["section ol li", ".slot", "#operation-content > *"])
+      for (const selector of ["#history-content li", ".slot", "#operation-content > *"])
         demand(await step(() => page.locator(selector).count()) === 0);
       demand(await step(() => page.locator("#selection-status").textContent()) === "");
       demand(await step(() => page.locator("#schedule-month").isDisabled()));
       for (const name of ["この月を取得", "前の月", "次の月", "履歴を最新から再取得", "履歴の次ページ",
-        "選択枠の予約内容をPreview", "内容を確認して予約を確定"])
+        "予約する"])
         demand(await step(() => page.getByRole("button", { name, exact: true }).isDisabled()));
       demand(await step(() => page.evaluate(() => document.cookie === "" &&
         !document.querySelector('[aria-pressed="true"].slot') &&

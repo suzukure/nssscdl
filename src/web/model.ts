@@ -11,6 +11,7 @@ export const reservationLabels = {
 export interface Slot {
   slotId: string; startsAt: string; endsAt: string; view: keyof typeof slotLabels;
   classification?: keyof typeof classificationLabels;
+  reservationId?: string;
 }
 export interface HistoryItem {
   reservationId: string; startsAt: string; endsAt: string;
@@ -58,7 +59,7 @@ export function moveMonth(month: string, offset: -1 | 1): string {
   return validMonth(next) ? next : month;
 }
 export function tokyoNowMonth(): string {
-  const parts = new Intl.DateTimeFormat("en", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit" }).formatToParts();
+  const parts = new Intl.DateTimeFormat("en", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit" }).formatToParts(new Date());
   return `${parts.find(p => p.type === "year")!.value}-${parts.find(p => p.type === "month")!.value}`;
 }
 export function validDateTime(value: unknown): value is string {
@@ -140,6 +141,7 @@ export function parseSchedule(value: unknown, month: string): Slot[] {
     const view = enumValue(item.view, slotLabels);
     const slot: Slot = { slotId, ...dates, view };
     if (view === "reserved_by_me" && item.classification !== undefined) slot.classification = enumValue(item.classification, classificationLabels);
+    if (view === "reserved_by_me" && item.reservationId !== undefined) slot.reservationId = id(item.reservationId);
     // Explicit projection: no unknown response properties are retained/rendered.
     return slot;
   });

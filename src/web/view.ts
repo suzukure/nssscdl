@@ -1,6 +1,13 @@
 import { StudentReadController, type Area } from "./controller.js";
 import { monthDays, moveMonth, slotLabels, classificationLabels, reservationLabels, intervalLabel, dateTimeLabel, type Slot } from "./model.js";
 
+const calendarSymbols = {
+  bookable: "○",
+  unavailable: "×",
+  reserved_by_me: "済",
+  group_lesson: "グ",
+} as const satisfies Record<Slot["view"], string>;
+
 export function mountStudent(root: HTMLElement, month: string, fetcher: typeof fetch): StudentReadController {
   const doc = root.ownerDocument;
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ""): HTMLElementTagNameMap[K] {
@@ -30,8 +37,10 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
   const next = button("次の月", () => { void controller.loadMonth(moveMonth(controller.state.month, 1)); });
   const nav = element("div"); nav.className = "controls"; nav.append(prev, next);
   const scheduleStatus = status("schedule-status"), selectionStatus = status("selection-status");
+  const legend = element("p", "左から開始時刻が早い順。○ 予約可能、× その他の予約不可、済 本人予約済み、グ グループレッスン（予約不可）");
+  legend.id = "calendar-legend";
   const content = element("div"); content.id = "schedule-content";
-  schedule.append(scheduleHeading, form, nav, scheduleStatus, content);
+  schedule.append(scheduleHeading, form, nav, scheduleStatus, legend, content);
   const daily = element("section"), dailyHeading = element("h2", "選択日の時間枠一覧");
   dailyHeading.id = "daily-heading"; dailyHeading.tabIndex = -1;
   daily.setAttribute("aria-labelledby", dailyHeading.id);
@@ -47,32 +56,44 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
   const operation = element("section"), operationHeading = element("h2", "予約内容の確認・確定");
   operationHeading.id = "operation-heading"; operation.setAttribute("aria-labelledby", operationHeading.id);
   const operationStatus = status("operation-status"), operationContent = element("div");
-  const preview = button("選択枠の予約内容をPreview", () => { void controller.preview(); });
-  const confirm = button("内容を確認して予約を確定", () => { void controller.confirm(); });
-  preview.setAttribute("aria-describedby", operationStatus.id); confirm.setAttribute("aria-describedby", operationStatus.id);
+  const confirm = button("予約する", () => { void controller.confirm(); });
+  confirm.setAttribute("aria-describedby", operationStatus.id);
   operationContent.id = "operation-content"; confirm.setAttribute("aria-controls", operationContent.id);
-  operation.append(operationHeading, preview, operationStatus, operationContent, confirm);
+  operation.append(operationHeading, operationStatus, operationContent, confirm);
+  const upcoming = element("section"), upcomingHeading = element("h2", "今後の予約一覧");
+  upcomingHeading.id = "upcoming-heading"; upcoming.setAttribute("aria-labelledby", upcomingHeading.id);
+  const upcomingMonth = element("p"), upcomingStatus = status("upcoming-status"), upcomingContent = element("ol");
+  upcomingMonth.id = "upcoming-month"; upcomingContent.id = "upcoming-content";
+  upcoming.append(upcomingHeading, upcomingMonth, upcomingStatus, upcomingContent);
   const history = element("section"), historyHeading = element("h2", "本人の予約履歴");
   historyHeading.id = "history-heading"; history.setAttribute("aria-labelledby", historyHeading.id);
   const refresh = button("履歴を最新から再取得", () => { void controller.loadHistory(); });
   const more = button("履歴の次ページ", () => { void controller.loadHistory(true); });
   const historyStatus = status("history-status"), historyContent = element("ol");
+  historyContent.id = "history-content";
   history.append(historyHeading, refresh, more, historyStatus, historyContent);
-  root.replaceChildren(heading, explanation, schedule, daily, operation, history);
+  root.replaceChildren(heading, explanation, schedule, daily, operation, upcoming, history);
   const slotButtons = new Map<string, HTMLButtonElement>();
   const dateButtons = new Map<string, HTMLButtonElement>();
   function slotNode(slot: Slot): HTMLElement {
-    const label = `${intervalLabel(slot)}：${slotLabels[slot.view]}${slot.classification ? `／${classificationLabels[slot.classification]}` : ""}`;
-    if (slot.view !== "bookable") { const node = element("p", label); node.className = `slot ${slot.view}`; return node; }
-    const node = button(label, () => controller.select(slot.slotId));
+    const label = `${controller.isLatestBooking(slot) ? "今回予約：" : ""}${intervalLabel(slot)}：${slotLabels[slot.view]}${slot.classification ? `／${classificationLabels[slot.classification]}` : ""}`;
+    if (slot.view !== "bookable") { const node = element("p", label); node.className = `slot ${slot.view}${controller.isLatestBooking(slot) ? " latest-booking" : ""}`; return node; }
+    const node = button(label, () => { void controller.select(slot.slotId); });
     node.className = "slot bookable"; node.setAttribute("aria-pressed", String(controller.state.selectedId === slot.slotId));
     node.setAttribute("aria-describedby", selectionStatus.id); slotButtons.set(slot.slotId, node); return node;
   }
+  let highlightedSlot: Slot | null = null;
   function renderSchedule(): void {
     const state = controller.state;
+    const activeDate = [...dateButtons].find(([, node]) => node === doc.activeElement)?.[0];
+    const activeSlot = [...slotButtons].find(([, node]) => node === doc.activeElement)?.[0];
+    const activeScroll = doc.activeElement?.id === "calendar-scroll";
+    const slotsByTime = [...controller.displaySlots].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    highlightedSlot = slotsByTime.find(slot => controller.isLatestBooking(slot)) ?? null;
     dateButtons.clear(); content.replaceChildren();
-    const scroll = element("div"); scroll.className = "calendar-scroll";
+    const scroll = element("div"); scroll.className = "calendar-scroll"; scroll.id = "calendar-scroll";
     scroll.tabIndex = 0; scroll.setAttribute("role", "region"); scroll.setAttribute("aria-label", `${state.month}のカレンダー（横にスクロールできます）`);
+    scroll.setAttribute("aria-describedby", legend.id);
     const grid = element("div"); grid.className = "calendar-grid";
     for (const weekday of ["日", "月", "火", "水", "木", "金", "土"]) grid.append(element("div", weekday));
     for (const day of monthDays(state.month)) {
@@ -84,18 +105,35 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
         choose.setAttribute("aria-label", `${state.month.slice(0, 4)}年${state.month.slice(5)}月${day}日${selected ? " 選択中" : ""}`);
         choose.setAttribute("aria-pressed", String(selected)); choose.setAttribute("aria-controls", dailyHeading.id);
         dateButtons.set(date, choose); cell.append(choose);
-        // Calendar summaries are read-only; only the selected day's list can select a Slot.
-        for (const slot of state.slots.filter(item => item.startsAt.slice(0, 10) === date)) {
-          const summary = element("p", `${intervalLabel(slot)}：${slotLabels[slot.view]}${slot.classification ? `／${classificationLabels[slot.classification]}` : ""}`);
-          summary.className = `slot ${slot.view}`; cell.append(summary);
+        const slots = slotsByTime.filter(slot => slot.startsAt.startsWith(date));
+        if (slots.length) {
+          const summary = element("ul"); summary.className = "calendar-symbols";
+          summary.setAttribute("role", "list");
+          for (const slot of slots) {
+            const item = element("li");
+            const symbol = element("span", calendarSymbols[slot.view]);
+            symbol.setAttribute("aria-hidden", "true");
+            const label = element("span", slotLabels[slot.view]); label.className = "visually-hidden";
+            item.append(symbol, label);
+            if (controller.isLatestBooking(slot)) {
+              item.className = "latest-booking"; item.append(element("span", " 今回予約"));
+            }
+            summary.append(item);
+          }
+          cell.append(summary);
+          for (const slot of slots.filter(slot => slot.view === "group_lesson")) {
+            const time = slot.endsAt.startsWith(date)
+              ? `${slot.startsAt.slice(11, 16)}～${slot.endsAt.slice(11, 16)}` : intervalLabel(slot);
+            const detail = element("p", `${time} グループレッスン`); detail.className = "calendar-group-lesson";
+            cell.append(detail);
+          }
         }
       } else cell.setAttribute("aria-hidden", "true");
       grid.append(cell);
     }
     scroll.append(grid); content.append(scroll);
     slotButtons.clear(); dailyContent.replaceChildren();
-    const slots = state.slots.filter(slot => slot.startsAt.slice(0, 10) === state.selectedDate)
-      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    const slots = slotsByTime.filter(slot => slot.startsAt.slice(0, 10) === state.selectedDate);
     dailyHeading.textContent = state.selectedDate
       ? `${state.selectedDate.slice(0, 4)}年${state.selectedDate.slice(5, 7)}月${state.selectedDate.slice(8)}日の時間枠一覧（日本時間）`
       : "選択日の時間枠一覧";
@@ -103,6 +141,23 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
       : !slots.length ? "この日の公開枠はありません。" : !slots.some(slot => slot.view === "bookable")
         ? "この日に予約可能な枠はありません。" : "予約可能枠を選択できます。";
     for (const slot of slots) { const item = element("li"); item.append(slotNode(slot)); dailyContent.append(item); }
+    if (activeDate) dateButtons.get(activeDate)?.focus({ preventScroll: true });
+    else if (activeSlot) slotButtons.get(activeSlot)?.focus({ preventScroll: true });
+    else if (activeScroll) scroll.focus({ preventScroll: true });
+  }
+  function renderUpcoming(): void {
+    const state = controller.state;
+    const slotsByTime = [...controller.displaySlots].sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    upcomingMonth.textContent = `表示月：${state.month.slice(0, 4)}年${state.month.slice(5)}月`;
+    upcomingContent.setAttribute("aria-busy", String(state.scheduleLoading));
+    upcomingContent.replaceChildren();
+    const future = slotsByTime.filter(slot => slot.view === "reserved_by_me" && Date.parse(slot.startsAt) > Date.now());
+    upcomingStatus.textContent = state.scheduleReady
+      ? future.length ? "表示月の未開始の本人予約です。開始済み・取消・欠席は本人の予約履歴で確認できます。" : "表示月に今後の予約はありません。開始済み・取消・欠席は本人の予約履歴で確認できます。"
+      : `${state.scheduleMessage || "予定は未取得です。"} 今後の予約一覧は未確認です。表示がある場合は確認済みの予約情報です。`;
+    for (const slot of future) {
+      const item = element("li"); item.append(slotNode(slot)); upcomingContent.append(item);
+    }
   }
   function render(area: Area, focus: boolean): void {
     const state = controller.state;
@@ -111,12 +166,13 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
       scheduleStatus.textContent = state.scheduleMessage;
       content.setAttribute("aria-busy", String(state.scheduleLoading));
       dailyContent.setAttribute("aria-busy", String(state.scheduleLoading));
-      renderSchedule();
     }
+    if (area === "schedule" || area === "day" || highlightedSlot && !controller.isLatestBooking(highlightedSlot)) renderSchedule();
+    renderUpcoming();
     for (const control of [monthInput, submit, prev, next]) control.disabled = state.stopped || state.operation === "confirming";
     prev.disabled ||= state.month === "0001-01"; next.disabled ||= state.month === "9999-12";
     for (const node of dateButtons.values()) node.disabled = state.stopped || state.operation === "confirming" || state.scheduleLoading || !state.scheduleReady;
-    for (const node of slotButtons.values()) node.disabled = state.stopped || state.operation === "confirming" || state.scheduleLoading;
+    for (const node of slotButtons.values()) node.disabled = state.stopped || state.operationHalted || state.operation === "confirming" || state.scheduleLoading || !state.scheduleReady;
     if (area === "schedule" || area === "day" || area === "selection") {
       selectionStatus.textContent = state.selectionMessage;
       for (const [id, node] of slotButtons) node.setAttribute("aria-pressed", String(id === state.selectedId));
@@ -124,8 +180,6 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
     if (area === "operation" || area === "schedule" || area === "day" || area === "selection") {
       operationStatus.textContent = state.operationMessage;
       operationContent.setAttribute("aria-busy", String(state.operationBusy));
-      preview.disabled = state.stopped || state.operationHalted || state.operationBusy || state.scheduleLoading || !state.selectedId;
-      confirm.disabled = state.stopped || state.operationHalted || state.operationBusy || state.operation !== "review";
       operationContent.replaceChildren();
       const view = state.preview ?? state.confirmed;
       if (view) {
@@ -138,6 +192,8 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
         if (view.classificationChanges.length) operationContent.append(changes);
         else operationContent.append(element("p", "区分変更はありません。"));
       }
+      confirm.disabled = state.stopped || state.operationHalted || state.operationBusy || state.scheduleLoading ||
+        state.operation !== "review" || !state.preview;
     }
     if (area === "history") {
       historyStatus.textContent = state.historyMessage;
@@ -157,6 +213,6 @@ export function mountStudent(root: HTMLElement, month: string, fetcher: typeof f
   }
   const controller = new StudentReadController(month, fetcher, render);
   render("schedule", false); render("history", false);
-  void controller.loadMonth(month, false); void controller.loadHistory(false, false);
+  void controller.loadInitialSchedule(); void controller.loadHistory(false, false);
   return controller;
 }

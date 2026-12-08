@@ -15,7 +15,7 @@ awk '
 [ "$(wc -l < "$test_dir/producer.sh")" -eq 3 ]
 (
   cd "$repo_root"
-  COMMENT_BODY='/ai resume develop'
+  COMMENT_BODY='/ai resume review'
   COMMENT_ACTOR=alice
   COMMENT_ASSOCIATION=OWNER
   bash() {
@@ -27,18 +27,18 @@ awk '
     fi
   }
   source "$test_dir/producer.sh"
-  jq -e '. == {result:"accepted",actor:"alice",action:"develop"}' <<< "$command" > /dev/null
+  jq -e '. == {result:"accepted",actor:"alice",action:"review"}' <<< "$command" > /dev/null
 )
-jq -e '. == {body:"/ai resume develop",actor:"alice",author_association:"OWNER"}' \
+jq -e '. == {body:"/ai resume review",actor:"alice",author_association:"OWNER"}' \
   "$test_dir/envelope.json" > /dev/null
 
-# #1097 Prepared: the real producer admits develop/review only, even though
-# its pure parser recognizes handoff for the later #1098 Activation.
+# #1180: the retained resume producer admits review only, while
+# the shared parser retains its existing command recognition contract.
 awk '
   /^      - name: Prepare and dispatch trusted resume command$/ { in_step = 1; next }
   in_step && /^  [[:alnum:]_-]+:$/ { exit }
   in_step && /^      - name: / { exit }
-  in_step && /^          if ! jq -e / && /action == "develop"/ && /action == "review"/ {
+  in_step && /^          if ! jq -e / && /action == "review"/ {
     in_gate = 1
     gates++
   }
@@ -67,11 +67,14 @@ assert_producer_action() {
     [ "$actual" -ne 0 ] || { echo "Production producer activated $name." >&2; exit 1; }
   fi
 }
-assert_producer_action develop '/ai resume develop' accepted
+assert_producer_action develop '/ai resume develop' rejected
 assert_producer_action review '/ai resume review' accepted
 assert_producer_action handoff \
   "/ai resume handoff pause:101 pr:500 head:$(printf 'a%.0s' {1..40})" rejected
 assert_producer_action validate '/ai resume validate' rejected
+assert_producer_action fix '/ai resume fix' rejected
+assert_producer_action no-action '/ai resume no-action' rejected
+assert_producer_action follow-up '/ai resume follow-up #123' rejected
 
 command_input() {
   jq -cn --arg body "$1" --arg association "${2:-OWNER}" \
@@ -115,7 +118,8 @@ done
 assert_result unrelated "$(command_input '/codex develop')" '{"result":"ignore"}'
 assert_result untrusted "$(command_input '/ai resume develop' CONTRIBUTOR)" '{"result":"ignore"}'
 
-# #1097 Prepared handoff parser. No production job consumes this result yet.
+# #1097 handoff parser contract. Parser acceptance does not authorize
+# execution through the review-only resume producer.
 head_sha="$(printf 'a%.0s' {1..40})"
 assert_result handoff "$(command_input "/ai resume handoff pause:101 pr:500 head:$head_sha")" \
   "$(jq -cn --arg head "$head_sha" '{result:"accepted",actor:"suzukure",action:"handoff",pause_id:"101",pr_number:500,head_sha:$head}')"
