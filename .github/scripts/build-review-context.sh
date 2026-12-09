@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # verified-review-bot-ids: v1
 # retirement-1180-profile: v1
+# fixed-object-risk-context: v1
 set -euo pipefail
 
 repo="${1:?repository is required}"
@@ -34,6 +35,13 @@ gh pr view "$pr_number" \
   --repo "$repo" \
   --json number,title,body,url,author,baseRefName,headRefName,baseRefOid,headRefOid,changedFiles,isDraft,files,commits,reviews,comments,closingIssuesReferences \
   > "$metadata"
+
+if [ -n "${RISK_BASE_SHA:-}${RISK_HEAD_SHA:-}" ]; then
+  [[ "${RISK_BASE_SHA:-}" =~ ^[0-9a-f]{40}$ && "${RISK_HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  jq -e --argjson number "$pr_number" --arg base "$RISK_BASE_SHA" --arg head "$RISK_HEAD_SHA" '
+    .number == $number and .baseRefOid == $base and .headRefOid == $head
+  ' "$metadata" > /dev/null
+fi
 
 if [ -n "$verified_bot_ids" ]; then
   # Verify the author of each matching post from this exact context snapshot.

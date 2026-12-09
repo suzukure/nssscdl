@@ -45,14 +45,14 @@ def report(reason):
 
 
 class Merge:
-    def __init__(self, repo, number, head, developer, reviewer):
+    def __init__(self, repo, number, head, developer, reviewer, base):
         require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo), "invalid_identity")
         require(re.fullmatch(r"[1-9][0-9]*", number), "invalid_identity")
-        require(re.fullmatch(r"[0-9a-f]{40}", head), "invalid_identity")
+        require(all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)), "invalid_identity")
         require(all(re.fullmatch(r"[A-Za-z0-9_-]+", slug) for slug in (developer, reviewer)),
                 "invalid_identity")
         self.repo, self.number, self.head = repo, int(number), head
-        self.developer, self.reviewer = developer, reviewer
+        self.developer, self.reviewer, self.base = developer, reviewer, base
         self.root = f"repos/{repo}"
         self.deadline = time.monotonic() + 600
         self.baseline = None
@@ -76,6 +76,8 @@ class Merge:
             for text, code in (("Code Owner", "protected_paths"),
                                ("human-review-required", "human_pause"),
                                ("取得", "gate_api_error"),
+                               ("(pr_metadata_failed)", "gate_api_error"),
+                               ("(base_ref_failed)", "gate_api_error"),
                                ("closing Issue", "closing_issue_gate_rejected")):
                 if text in result.stderr:
                     raise Stop(code)
@@ -108,13 +110,14 @@ class Merge:
 
     def gate(self):
         # Resolve siblings from the trusted base checkout, never PR-head code.
-        self.command(["bash", str(Path(__file__).with_name("verify-pr-gates.sh")),
-                      self.repo, str(self.number), "merge", self.developer],
-                     "trusted_gate_rejected")
+        result = self.command(["bash", str(Path(__file__).with_name("verify-pr-gates.sh")),
+                               "--fixed-objects", self.repo, str(self.number), self.developer,
+                               self.base, self.head], "trusted_gate_rejected")
+        require(result == "fixed-objects-verified\n", "trusted_gate_rejected")
 
     def snapshot(self):
         raw = self.command(["gh", "pr", "view", str(self.number), "--repo", self.repo,
-                            "--json", "number,state,isDraft,headRefOid,headRefName,baseRefName,"
+                            "--json", "number,state,isDraft,headRefOid,headRefName,baseRefName,baseRefOid,"
                             "labels,closingIssuesReferences,reviewDecision"], "api_error")
         try:
             pr = json.loads(raw)
@@ -122,7 +125,7 @@ class Merge:
             require(pr["headRefOid"] == self.head, "head_changed")
             require(pr["state"] == "OPEN", "pr_closed")
             require(pr["isDraft"] is False, "pr_draft")
-            require(pr["baseRefName"] == "main", "base_changed")
+            require(pr["baseRefName"] == "main" and pr["baseRefOid"] == self.base, "base_changed")
             require(type(pr["labels"]) is list, "invalid_pr_response")
             require(all(type(label["name"]) is str for label in pr["labels"]),
                     "invalid_pr_response")
@@ -256,7 +259,7 @@ class Merge:
 
 def main():
     try:
-        require(len(sys.argv) == 6, "invalid_arguments")
+        require(len(sys.argv) == 7, "invalid_arguments")
         Merge(*sys.argv[1:]).execute()
         return 0
     except Stop as error:

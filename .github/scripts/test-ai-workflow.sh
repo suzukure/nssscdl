@@ -65,7 +65,16 @@ gh() {
       *)
         printf '%s\n' '{"number":37,"title":"Test","body":"Closes #36","url":"https://github.com/owner/repo/pull/37","author":{"login":"dev[bot]"},"baseRefName":"main","headRefName":"ai/issue-36","state":"OPEN","isDraft":false,"files":[{"path":"x","additions":1,"deletions":0}],"commits":[],"closingIssuesReferences":[{"number":36,"url":"https://github.com/owner/repo/issues/36"}],"comments":[],"reviews":[],"labels":[]}'
         ;;
-    esac
+    esac | jq -c --arg base "${GATE_BASE:-}" --arg head "${GATE_HEAD:-}" '
+      . + {baseRefOid:$base,headRefOid:$head}'
+  elif [ "$1 $2" = 'api repos/owner/repo/pulls/37' ]; then
+    [ "${MOCK_RISK_API_FAIL:-false}" = false ] || return 1
+    jq -cn --arg base "$GATE_BASE" --arg head "$GATE_HEAD" '
+      {number:37,base:{repo:{full_name:"owner/repo"},sha:$base,ref:"main"},
+       head:{repo:{full_name:"owner/repo"},sha:$head,ref:"ai/issue-36"}}
+    '
+  elif [ "$1 $2" = 'api repos/owner/repo/git/ref/heads/main' ]; then
+    jq -cn --arg base "$GATE_BASE" '{ref:"refs/heads/main",object:{sha:$base}}'
   elif [ "$1" = 'api' ]; then
     if [ "${MOCK_API_FAIL:-false}" = 'true' ]; then
       return 1
@@ -85,15 +94,6 @@ gh() {
       --arg state "${MOCK_ISSUE_STATE:-open}" \
       --argjson labels "$issue_labels" \
       '{number: $number, title: "Closing Issue", state: $state, body: "requirements", labels: $labels}'
-  elif [ "$1 $2" = 'pr diff' ]; then
-    if [ "${MOCK_DIFF_FAIL:-false}" = 'true' ]; then
-      return 1
-    elif [[ "$*" == *'--name-only'* ]]; then
-      printf '%s\n' "${MOCK_CHANGED_PATH:-x}"
-    else
-      echo "Unexpected PR diff invocation: $*" >&2
-      return 2
-    fi
   else
     echo "Unexpected gh invocation: $*" >&2
     return 2
@@ -1199,10 +1199,33 @@ if grep -Eq 'attempt (2|3) of 3' "$repo_root/.github/workflows/claude-review.yml
   exit 1
 fi
 
+gate_repo="$test_dir/gate-repo"
+mkdir "$gate_repo" "$test_dir/bin"
+cat > "$test_dir/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+gh "$@"
+EOF
+chmod +x "$test_dir/bin/gh"
+gate_git() {
+  git -C "$gate_repo" -c user.name=Fixture -c user.email=fixture@example.invalid "$@"
+}
+gate_git init -q --template=
+GATE_BASE="$(gate_git commit-tree "$(gate_git mktree < /dev/null)" -m base)"
+printf '%s\n' "$GATE_BASE" > "$gate_repo/.git/HEAD"
+printf 'ordinary\n' > "$gate_repo/ordinary.txt"
+gate_git add -- ordinary.txt
+GATE_HEAD="$(gate_git commit-tree "$(gate_git write-tree)" -p "$GATE_BASE" -m head)"
+export GATE_BASE GATE_HEAD
+merge_gate() (
+  cd "$gate_repo"
+  PATH="$test_dir/bin:$PATH" bash "$repo_root/.github/scripts/verify-pr-gates.sh" \
+    --fixed-objects owner/repo 37 dev "$GATE_BASE" "$GATE_HEAD"
+)
+
 MOCK_CASE=valid
 export MOCK_CASE
 bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 traceability
-bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev
+merge_gate
 
 MOCK_CASE=no-links
 export MOCK_CASE
@@ -1213,65 +1236,68 @@ fi
 
 MOCK_CASE=invalid-branch
 export MOCK_CASE
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure for a non-AI branch.' >&2
   exit 1
 fi
 
 MOCK_CASE=human-author
 export MOCK_CASE
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure for a human-authored AI-named branch.' >&2
   exit 1
 fi
 
 MOCK_CASE=app-author
 export MOCK_CASE
-bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev
+merge_gate
 
 MOCK_CASE=wrong-base
 export MOCK_CASE
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure for a PR not targeting main.' >&2
   exit 1
 fi
 
 MOCK_CASE=draft
 export MOCK_CASE
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure for a draft PR.' >&2
   exit 1
 fi
 
 MOCK_CASE=human-label
 export MOCK_CASE
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure while human-review-required is present.' >&2
   exit 1
 fi
 
 MOCK_CASE=valid
-MOCK_CHANGED_PATH=src/CLAUDE.md
-export MOCK_CASE MOCK_CHANGED_PATH
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+ordinary_head="$GATE_HEAD"
+mkdir "$gate_repo/src"
+printf 'protected\n' > "$gate_repo/src/CLAUDE.md"
+gate_git add -- src/CLAUDE.md
+GATE_HEAD="$(gate_git commit-tree "$(gate_git write-tree)" -p "$GATE_BASE" -m protected)"
+if merge_gate; then
   echo 'Expected merge failure for a nested AI instruction file.' >&2
   exit 1
 fi
-unset MOCK_CHANGED_PATH
+GATE_HEAD="$ordinary_head"
 
 MOCK_CASE=valid
-MOCK_DIFF_FAIL=true
-export MOCK_CASE MOCK_DIFF_FAIL
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+MOCK_RISK_API_FAIL=true
+export MOCK_CASE MOCK_RISK_API_FAIL
+if merge_gate; then
   echo 'Expected merge failure when protected-path lookup fails.' >&2
   exit 1
 fi
-unset MOCK_DIFF_FAIL
+unset MOCK_RISK_API_FAIL
 
 MOCK_CASE=valid
 MOCK_ISSUE_PAUSED=true
 export MOCK_CASE MOCK_ISSUE_PAUSED
-if bash "$repo_root/.github/scripts/verify-pr-gates.sh" owner/repo 37 merge dev; then
+if merge_gate; then
   echo 'Expected merge failure while a closing Issue is paused.' >&2
   exit 1
 fi

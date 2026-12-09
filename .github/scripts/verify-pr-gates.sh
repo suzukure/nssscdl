@@ -6,11 +6,23 @@ pr_number="${2:?pull request number is required}"
 mode="${3:-traceability}"
 developer_app_slug="${4:-}"
 
+# The fixed protocol flag occupies the repository position in the old gate.
+if [ "$repo" = --fixed-objects ]; then
+  [ "$#" -eq 6 ] || exit 1
+  repo="$2" pr_number="$3" mode=merge developer_app_slug="$4" base="$5" head="$6"
+elif [ "$mode" = merge ]; then
+  exit 1
+fi
+
 metadata="$(mktemp)"
 trap 'rm -f "$metadata"' EXIT
 
-gh pr view "$pr_number" --repo "$repo" \
-  --json number,state,isDraft,author,baseRefName,headRefName,closingIssuesReferences,labels \
+fields=number,state,isDraft,author,baseRefName,headRefName,closingIssuesReferences,labels
+if [ "$mode" = merge ]; then
+  [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  fields+=,baseRefOid,headRefOid
+fi
+gh pr view "$pr_number" --repo "$repo" --json "$fields" \
   > "$metadata"
 
 issue_prefix="https://github.com/${repo}/issues/"
@@ -90,9 +102,13 @@ if [ "$paused_issue_count" -gt 0 ]; then
   exit 1
 fi
 
-protected_paths="$(bash "$(dirname "$0")/classify-claude-review-risk.sh" "$repo" "$pr_number" list)"
+[ "$(git rev-parse --verify HEAD)" = "$base" ] || exit 1
+jq -e --argjson number "$pr_number" --arg base "$base" --arg head "$head" \
+  '.number == $number and .baseRefOid == $base and .headRefOid == $head' "$metadata" > /dev/null
+protected_paths="$(bash "$(dirname "$0")/classify-claude-review-risk.sh" "$repo" "$pr_number" "$base" "$head" main "$head_ref" list)"
 if [ -n "$protected_paths" ]; then
   echo 'AI指示・agent設定・GitHub自動化の変更には人間のCode Ownerによるマージが必要です:' >&2
   printf '%s\n' "$protected_paths" >&2
   exit 1
 fi
+printf '%s\n' fixed-objects-verified

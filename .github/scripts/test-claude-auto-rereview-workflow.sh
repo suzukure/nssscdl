@@ -44,7 +44,7 @@ if awk '
 ' "$auto"; then
   echo 'Auto review runs a PR HEAD helper after checkout.' >&2; exit 1
 fi
-grep -Fq 'bash .github/scripts/verify-pr-gates.sh "$GITHUB_REPOSITORY" "$PR_NUMBER" merge "$DEV_APP_SLUG"' "$auto"
+grep -Fq 'bash .github/scripts/verify-pr-gates.sh --fixed-objects "$GITHUB_REPOSITORY" "$PR_NUMBER" "$DEV_APP_SLUG" "$BASE_SHA" "$HEAD_SHA"' "$auto"
 grep -Fq -- '--match-head-commit "$HEAD_SHA"' "$auto"
 grep -Fq 'Write summary and every finding in Japanese. Preserve schema keys, verdict values, exact markers, identifiers, and quoted evidence as written.' "$auto"
 grep -Fq 'Write summary and every finding in Japanese. Preserve schema keys, verdict values, exact markers, identifiers, and quoted evidence as written.' "$normal"

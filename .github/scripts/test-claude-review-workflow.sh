@@ -122,7 +122,7 @@ gh() {
         ;;
       *)
         printf '%s\n' '{"number":37,"title":"Test","body":"Closes #36","url":"https://github.com/owner/repo/pull/37","author":{"login":"dev[bot]"},"baseRefName":"main","headRefName":"ai/issue-36","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"OPEN","isDraft":false,"changedFiles":1,"files":[{"path":"x","additions":1,"deletions":0}],"commits":[],"closingIssuesReferences":[{"number":36,"url":"https://github.com/owner/repo/issues/36"}],"comments":[],"reviews":[],"labels":[]}' |
-          jq --arg head "$expected_head" '.headRefOid = $head'
+          jq --arg head "$expected_head" --arg base "${MOCK_CONTEXT_BASE_SHA:-${MOCK_BASE_TIP_SHA:-}}"             '.headRefOid = $head | .baseRefOid = $base'
         ;;
     esac
   elif [ "$1" = api ]; then
@@ -531,28 +531,6 @@ grep -Fq "startsWith(needs.review.outputs.head_ref, 'ai/issue-')" "$workflow"
 
 # #919 fixtures live in this existing formal suite; no new runner or paid call.
 python3 -B "$repo_root/.github/scripts/fixtures/merge-approved-pr.py"
-
-MOCK_CHANGED_PATH=src/CLAUDE.md
-export MOCK_CHANGED_PATH
-if [ "$(bash "$repo_root/.github/scripts/classify-claude-review-risk.sh" owner/repo 37 risk)" != high ]; then
-  echo 'Expected a nested AI instruction file to use the high-risk model.' >&2
-  exit 1
-fi
-
-unset MOCK_CHANGED_PATH
-if [ "$(bash "$repo_root/.github/scripts/classify-claude-review-risk.sh" owner/repo 37 risk)" != standard ]; then
-  echo 'Expected an ordinary change to use the standard review model.' >&2
-  exit 1
-fi
-
-MOCK_DIFF_FAIL=true
-export MOCK_DIFF_FAIL
-if bash "$repo_root/.github/scripts/classify-claude-review-risk.sh" owner/repo 37 risk \
-  > /dev/null 2> "$test_dir/risk-classifier-diff-failure.err"; then
-  echo 'Expected model classification to fail when protected-path lookup fails.' >&2
-  exit 1
-fi
-unset MOCK_DIFF_FAIL
 
 validator="$repo_root/.github/scripts/validate-claude-review-output.sh"
 valid_structured_review='{"verdict":"approve","summary":"Reviewed.","blocking_findings":[],"non_blocking_findings":[],"linked_issues_checked":["#59"]}'
@@ -1334,6 +1312,8 @@ runner_temp="$test_dir/runner-temp"
 mkdir "$runner_temp"
 cat > "$runner_temp/classify-claude-review-risk.sh" <<'EOF'
 #!/usr/bin/env bash
+# fixed-object-risk: v1
+[ "$#" -eq 7 ] && [ "$2 $3 $4 $5 $6 $7" = '37 base head main topic risk' ] || exit 2
 printf '%s\n' "${TEST_RISK:?TEST_RISK is required}"
 EOF
 chmod +x "$runner_temp/classify-claude-review-risk.sh"
@@ -1345,10 +1325,10 @@ assert_model_selection() {
   local expected_effort="${4-}"
   local output_path="$test_dir/model-$risk-${5:-normal}.outputs"
 
-  REVIEW_PROFILE="${5:-normal}" TEST_RISK="$risk" \
+  REVIEW_PROFILE="${5:-normal}" TEST_RISK="$risk" RISK_CONTRACT=fixed-objects \
     RUNNER_TEMP="$runner_temp" \
     GITHUB_REPOSITORY=owner/repo \
-    PR_NUMBER=37 \
+    PR_NUMBER=37 BASE_SHA=base HEAD_SHA=head BASE_REF=main HEAD_REF=topic \
     STANDARD_MODEL=standard-model \
     HIGH_RISK_MODEL=high-risk-model \
     GITHUB_OUTPUT="$output_path" \
@@ -1363,17 +1343,17 @@ assert_model_selection() {
 assert_model_selection high high-risk-model '--max-budget-usd 2.10' '--effort high'
 assert_model_selection standard standard-model '--max-budget-usd 1.70' ''
 assert_model_selection high high-risk-model '--max-budget-usd 4.20' '--effort high' retirement-1180
-if REVIEW_PROFILE=retirement-1180 TEST_RISK=standard RUNNER_TEMP="$runner_temp" \
-    GITHUB_REPOSITORY=suzukure/nssscdl PR_NUMBER=37 STANDARD_MODEL=standard-model \
+if REVIEW_PROFILE=retirement-1180 TEST_RISK=standard RISK_CONTRACT=fixed-objects RUNNER_TEMP="$runner_temp" \
+    GITHUB_REPOSITORY=suzukure/nssscdl PR_NUMBER=37 BASE_SHA=base HEAD_SHA=head BASE_REF=main HEAD_REF=topic STANDARD_MODEL=standard-model \
     HIGH_RISK_MODEL=high-risk-model GITHUB_OUTPUT="$test_dir/model-rejected" bash "$model_step"; then
   echo 'Standard model accepted the retirement profile.' >&2
   exit 1
 fi
 
-if TEST_RISK=unsupported \
+if TEST_RISK=unsupported RISK_CONTRACT=fixed-objects \
   RUNNER_TEMP="$runner_temp" \
   GITHUB_REPOSITORY=owner/repo \
-  PR_NUMBER=37 \
+  PR_NUMBER=37 BASE_SHA=base HEAD_SHA=head BASE_REF=main HEAD_REF=topic \
   STANDARD_MODEL=standard-model \
   HIGH_RISK_MODEL=high-risk-model \
   GITHUB_OUTPUT="$test_dir/model-unsupported.outputs" \
@@ -1383,7 +1363,7 @@ if TEST_RISK=unsupported \
 fi
 grep -Fq '未対応のClaudeレビューリスク区分: unsupported' "$test_dir/model-unsupported.stderr"
 
-if TEST_RISK=standard \
+if TEST_RISK=standard RISK_CONTRACT=fixed-objects \
   RUNNER_TEMP="$runner_temp" \
   GITHUB_REPOSITORY=owner/repo \
   PR_NUMBER=37 \
@@ -1396,10 +1376,10 @@ if TEST_RISK=standard \
 fi
 grep -Fq 'repository variable CLAUDE_MODEL_STANDARDには空白以外の値が必要です。' "$test_dir/model-whitespace.stderr"
 
-if TEST_RISK=high \
+if TEST_RISK=high RISK_CONTRACT=fixed-objects \
   RUNNER_TEMP="$runner_temp" \
   GITHUB_REPOSITORY=owner/repo \
-  PR_NUMBER=37 \
+  PR_NUMBER=37 BASE_SHA=base HEAD_SHA=head BASE_REF=main HEAD_REF=topic \
   STANDARD_MODEL=standard-model \
   HIGH_RISK_MODEL=$'\t' \
   GITHUB_OUTPUT="$test_dir/model-high-whitespace.outputs" \

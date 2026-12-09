@@ -118,6 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reviewer-token.outputs.token }}
           BASE_SHA: ${{ steps.entry.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.entry.outputs.head_sha }}
           PR_NUMBER: ${{ steps.entry.outputs.pr_number }}
           TRUSTED_LOGINS: ${{ steps.developer-token.outputs.app-slug }},${{ steps.developer-token.outputs.app-slug }}[bot],app/${{ steps.developer-token.outputs.app-slug }},${{ steps.reviewer-token.outputs.app-slug }},${{ steps.reviewer-token.outputs.app-slug }}[bot],app/${{ steps.reviewer-token.outputs.app-slug }}
           REVIEWER_LOGINS: ${{ steps.reviewer-token.outputs.app-slug }},${{ steps.reviewer-token.outputs.app-slug }}[bot],app/${{ steps.reviewer-token.outputs.app-slug }}
@@ -126,19 +127,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [ "$(git rev-parse HEAD)" = "$(jq -r .validated_sha "$RUNNER_TEMP/auto-identity.json")" ]
+          identity="$RUNNER_TEMP/auto-identity.json"
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ]
+          [ "$HEAD_SHA" = "$(jq -er .validated_sha "$identity")" ]
+          [ "$BASE_SHA" = "$(jq -er .trusted_base_sha "$identity")" ]
+          base_ref="$(jq -er .base_ref "$identity")"
+          head_ref="$(jq -er .head_ref "$identity")"
           mkdir -p .ai-context
           for file in build-review-context.sh validate-claude-review-output.sh classify-claude-review-execution.sh submit-claude-review.sh classify-claude-review-risk.sh prepare-claude-auto-rereview-consumer.sh evaluate-claude-auto-rereview-entry-gate.sh; do
             git show "${BASE_SHA}:.github/scripts/$file" > "$RUNNER_TEMP/$file"
           done
           git show "${BASE_SHA}:CLAUDE.md" > .ai-context/CLAUDE.base.md
           git show "${BASE_SHA}:AGENTS.md" > .ai-context/AGENTS.base.md
-          bash "$RUNNER_TEMP/build-review-context.sh" "$GITHUB_REPOSITORY" "$PR_NUMBER" \
-            .ai-context/review.md "$TRUSTED_LOGINS" "$REVIEWER_LOGINS"
+          RISK_BASE_SHA="$BASE_SHA" RISK_HEAD_SHA="$HEAD_SHA" \
+            bash "$RUNNER_TEMP/build-review-context.sh" "$GITHUB_REPOSITORY" "$PR_NUMBER" \
+              .ai-context/review.md "$TRUSTED_LOGINS" "$REVIEWER_LOGINS"
           schema="$(git show "${BASE_SHA}:.github/workflows/claude-review.yml" | sed -n 's/^# review-json-schema: //p')"
           schema="$(jq -cse 'if length == 1 and (.[0] | type == "object" and .type == "object" and .additionalProperties == false) then .[0] else error("schema") end' <<< "$schema")"
           echo "schema=$schema" >> "$GITHUB_OUTPUT"
-          risk="$(bash "$RUNNER_TEMP/classify-claude-review-risk.sh" "$GITHUB_REPOSITORY" "$PR_NUMBER" risk)"
+          risk="$(bash "$RUNNER_TEMP/classify-claude-review-risk.sh" "$GITHUB_REPOSITORY" "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA" "$base_ref" "$head_ref" risk)"
           case "$risk" in
             high) model="$HIGH_RISK_MODEL"; echo 'budget_arg=--max-budget-usd 2.10' >> "$GITHUB_OUTPUT"; echo 'effort_arg=--effort high' >> "$GITHUB_OUTPUT" ;;
             standard) model="$STANDARD_MODEL"; echo 'budget_arg=--max-budget-usd 1.70' >> "$GITHUB_OUTPUT"; echo 'effort_arg=' >> "$GITHUB_OUTPUT" ;;
@@ -386,13 +393,20 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.review.outputs.base_sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Verify merge gates
         env:
           GH_TOKEN: ${{ steps.reviewer-token.outputs.token }}
           PR_NUMBER: ${{ needs.review.outputs.pr_number }}
           DEV_APP_SLUG: ${{ needs.review.outputs.developer_slug }}
-        run: bash .github/scripts/verify-pr-gates.sh "$GITHUB_REPOSITORY" "$PR_NUMBER" merge "$DEV_APP_SLUG"
+          BASE_SHA: ${{ needs.review.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.review.outputs.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(bash .github/scripts/verify-pr-gates.sh --fixed-objects "$GITHUB_REPOSITORY" "$PR_NUMBER" "$DEV_APP_SLUG" "$BASE_SHA" "$HEAD_SHA")"
+          [ "$result" = fixed-objects-verified ]
       - name: Squash merge as reviewer
         env:
           GH_TOKEN: ${{ steps.reviewer-token.outputs.token }}

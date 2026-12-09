@@ -436,6 +436,16 @@ EnvironmentではなくRepositoryスコープに設定する。Repository variab
 
 例外として、DeepInfra Investigatorは任意モデルIDをIssue入力やRepository variableから実行させないことをsecurity boundaryとするため、許可するDeepSeekモデルを `.github/scripts/deepinfra-investigator.py` の `ALLOWED_MODELS` で固定する。workflow側のcommand→model対応とpreflight allowlistはentry boundaryでの多層防御として同じ許可集合を意図的に重複保持し、`test-deepinfra-investigator.sh` で一致を回帰検証する。DeepInfra Investigatorのモデル変更は通常のモデル切替ではなくsecurity allowlist変更として扱い、Issueで範囲を確定しCode Owner review対象の差分として反映する。
 
+### 固定Git objectによる保護パス判定（#527）
+
+通常reviewとauto-rereviewは、採用済みreview sourceまたはentry gateのrepository・PR番号・base/head ref・exact SHAを分類器へ渡し、review contextのmetadataも同じSHAの組に束縛する。merge gateは同じreview済みheadとtrusted baseを使い、trusted base checkoutのままfull historyを用意する。分類前後のPRとbase branch先端のreadbackが一致し、両commitが存在して一意のmerge-baseが得られる場合だけ判定を採用する。取得不能、base/head drift、不正または空の一覧、欠落、Git異常、timeout、出力上限超過は停止する。readbackはmergeと原子的ではなく、既存のexact-head mergeとRulesetを維持する。
+
+分類器はcheckoutからobjectだけを参照する隔離bare repositoryで、merge-baseからheadへのNUL区切りname-statusを取得する。rename/copyの旧新両パス、削除の旧パスを対象とし、未変更copy元を探索に含める。検出limitによる探索省略を許さず、rename/copyを無効にした差分との照合で変更一覧の完全性を確認する。copy/renameの対応関係はGitの類似性推定に従う。人間の操作履歴や曖昧な全source候補の復元は保証しない。パスはbyte単位で扱い、AGENTS.md、AGENTS.override.md、CLAUDE.md、CLAUDE.local.md、CODEOWNERS、.mcp.jsonはファイル名、.github、.codex、.claudeは末尾を含む任意階層のパス要素として完全一致させる。診断は判定と分け、制御文字とworkflow commandに使われる文字をescapeする。分類の全体期限は20秒、各取得出力は8 MiBを上限とし、通常merge helperのCLI単位30秒以内で失敗を返す。
+
+版の不整合は停止する。例外は通常reviewで扱う #527 導入PRのみとし、`suzukure/nssscdl` の `submission/issue-527-risk-classifier` から固定基準main `90124edc08de61a0a82e51f3eca21b1cf94c94ec` を対象とする。Open・非Draft、Developer App作者のlogin・ID・Bot型、唯一のOpen closing Issue #527、PRとIssueの停止状態、既存のentry gateを確認する。提出時のHEADと検証済みtreeの照合およびReady承認は人間管理の提出経路で行う。固定HEADの分類器とworkflowに変更があることをGit objectで確認し、context生成の前後とモデル選択時にcheckout・PRのref/SHA・base先端を再照合する。
+
+固定基準base由来の旧builderと旧classifierはそれぞれblob IDを照合する。旧builderの実行には新しい `RISK_*` 照合を適用せず、旧classifierは事前条件成立時だけ3引数で一回呼ぶ。成功して `high` を返したときだけ既存high-risk条件で独立reviewする。未知の版・対象、取得や照合の失敗、`standard`・不明な結果は停止する。導入branchは自動merge対象外とし、auto-rereviewと自動mergeには旧版互換を設けない。導入reviewは旧契約の証拠として扱い、新helperの稼働はmain反映後の自然runで確認する。人間Code Ownerと手動mergeの条件、reviewのモデル・予算・effort、自動merge policy、停止復旧、認証・権限は従来の契約に従う。製品の要求・設計・traceabilityへの影響はない。
+
 以下の「Issue単位のCodexモデル選択」から「bounded native stream supervisor」までの12節は、#1180で退役した旧AI Developerに関する歴史的契約および残存helperの仕様記録である。旧モデル選択・Luna trial・native exec・usage収集・artifact保存のproduction callerは退役済みであり、以下の過去の接続済み記述、activation条件、自然runによる効果確認、旧専属fixtureによる検証記述を現役の実行手順・許可・完了条件として適用しない。既存helper・policy・schemaの安全契約と過去の証拠の解釈は維持するが、削除済み専属fixtureの復元や旧production callerの再接続は行わない。現役の到達不能guardとAI Workflow Regressionのinventoryを正本とし、旧callerの許可例外は適用しない。将来の再利用は別途fresh admissionと安全性の確認を必要とする。続く「DeepInfra Investigator」以降の現役契約には本段落を適用しない。
 
 ### Issue単位のCodexモデル選択（#745 / #759）
@@ -752,7 +762,7 @@ rollbackは同Rulesetのrequired checksから `Product CI` / `15368` だけを�
 
 helper全体のdeadlineはIssueで確定した600秒、poll間隔は15秒、各CLI呼出しは残り時間以内かつ最大30秒とする。pendingと生成／取得時点missingだけを期限内で待ち、failure / cancelled / skipped / neutral等を成功扱いしない。PR番号・reviewed head・open / Ready・現在のreviewer App approval・closing Issue関係を固定し、停止ラベル、protected paths、review失効、状態変更も反復検証する。待機完了後にもidentity・trusted gate・checksを再照合する。merge jobの15分上限はhelperの10分にtoken生成・checkout・cleanupの5分余裕を設ける値であり、実Actions所要時間の保証ではない。
 
-停止reasonはJob Summaryへ記録し、API異常・必須check不合格・missing / pending期限切れ・最終merge拒否または結果不明を区別する。merge書込みは最大1回、失敗・結果不明後のretry、再review、追加paid callは行わない。最終merge可否はGitHub Rulesetに委譲し、`--auto` / `--admin`、Repository設定・App権限変更は追加しない。#527のprotected-path classifierの既知欠陥は本Issueで修正せず、既存の人間Code Owner gateを維持する。
+停止reasonはJob Summaryへ記録し、API異常・必須check不合格・missing / pending期限切れ・最終merge拒否または結果不明を区別する。merge書込みは最大1回、失敗・結果不明後のretry、再review、追加paid callは行わない。最終merge可否はGitHub Rulesetに委譲し、`--auto` / `--admin`、Repository設定・App権限変更は追加しない。保護パスの入力・停止条件は[固定Git objectによる保護パス判定（#527）](#固定git-objectによる保護パス判定527)に従い、既存の人間Code Owner gateを維持する。
 
 secretless fixtureは既存 `test-claude-review-workflow.sh` が `fixtures/merge-approved-pr.py` を実行し、実gate / classifierとfake GitHub応答で待機・失敗境界・1回のmergeを検証する。local成功はformal Actions / Ruleset proofではない。適用CI、独立Claude / 人間Code Owner review、およびmerge後に自然発生する適格PR最大3件のCI待機→mergeまたは根拠付き停止は別途確認する。Product POL / BR / REQ / AC / TC / CON / OOSとtraceabilityは変更しない。
 
