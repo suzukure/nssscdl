@@ -488,7 +488,7 @@ fixtureはtest entrypointからだけ注入する。Production entrypointからt
 
 #842のunit / integration / local D1検証の範囲と既存TCへのpartial evidence対応は[`tests/README.md`](../../tests/README.md)を参照する。既存`AUTH_DB`へProduction migrationを適用し、実Guardと#831 consumerをtest entrypointから明示compositionする。default Worker / public routeへの接続はなく、§8.6の実環境検証・activation Gateは維持する。
 
-#931は同READMEの#931節の既存file-isolated `AUTH_DB`とProduction `0001`〜`0012`を使い、非公開factoryから§5のsingle-batch Commitと実DB / 本人History照合を検査する。read-only評価persistとは分離し、schema fingerprint・empty-only seed・D1時刻・Integrity Scanを変更しない。試験の追加は実行成功や§8.6のremote対象環境proofを意味しない。
+#931は同READMEの#931節の既存file-isolated `AUTH_DB`と全Production migrationsを使い、非公開factoryから§5のsingle-batch Commitと実DB / 本人History照合を検査する。read-only評価persistとは分離し、schema fingerprint・empty-only seed・D1時刻・Integrity Scanを変更しない。試験の追加は実行成功や§8.6のremote対象環境proofを意味しない。
 
 #937の予約専用D1準備・独立readbackは同READMEの#937節を正とする。#929の8789 / `EVALUATION_BOOKING_DB`だけにrun-owned persistを供給し、strict seedと§2 / §5の保存内容・所有者・同一Command T・全既存行の保持をread-only Portで照合する。旧8788 read-only証明を変更せず、実Worker / Chrome / 終端cleanupは#930、§8.6のactivation Gateは維持する。
 
@@ -523,7 +523,7 @@ ProductionおよびProduction相当の共有環境では、予約migrationの前
 
 ### 9.1 正本・最小保存面
 
-HTTP / Cookie / CSRF / Provider validationは`01_StudentReservationApplication.md` §10を正とする。以下は同じ業務D1に保存する認証flowのDDL契約である。#1173は最初の3表を[Production migration 0013](../../migrations/README.md)として追加し、残るDDLは後続実装とする。§8のTable / View / predicateを変更せず、Profile変更・Invitation管理・削除Command全体の実装を追加しない。§8のAccountへ接続するbinding／所有確認／登録許可を定義する。
+HTTP / Cookie / CSRF / Provider validationは`01_StudentReservationApplication.md` §10を正とする。以下は同じ業務D1に保存する認証flowのDDL契約である。#1173の`0013`はcontacts / binding / 登録mode、#1191の`0014`はpre-auth / Invitationを追加する。[Production migrationの適用順](../../migrations/README.md)を参照する。残るDDLは後続実装とする。§8のTable / View / predicateを変更せず、Profile変更・Invitation管理・削除Command全体の実装を追加しない。§8のAccountへ接続するbinding／所有確認／登録許可を定義する。
 
 ```sql
 CREATE TABLE student_contacts (
@@ -652,5 +652,6 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 
 §8 migration後、contacts / binding / 登録mode、pre-auth / Invitation、Google / Magic flow、proof、Rate Limitの順で必要なschemaを追加する。#841の§8 Guard migrationだけでは本節のProvider flowを有効化しない。適用済みmigrationや`student_session_access_v1`の意味を変えず、flow実装前に各追加保存面のmigration・一意性・FK・CHECK assertを揃える。対象環境の原子性・Server時刻・先行Commit可視性は引き続き§8.6のGateとする。
 #1173の`0013`は初期mode行を作らず、既存認証・予約行を変えない。連絡先・binding・modeのDDL制約と既存Integrityのlocal D1部分検証のみを[tests/README.md](../../tests/README.md)に記録し、明示的なmode provisioning・Provider flow実装・有効化とは区別する。
+#1191の`0014`はpre-auth / Invitationを空で追加する。local D1の検証は§9.1の固定期限差分・pending index・既存schema / row / View / Integrity保持を対象とする。実行時期限、再発行と消費の原子性は後続flowの検証対象とする。
 
 検証はApplication §10.9の既存AC / TCへ対応付ける。追加確認はclaim replay／old claimed callback、Magic同宛先並行再要求とconsume、登録mode／招待再発行race、同identity／同email並行登録、メール変更後旧Challenge、停止・削除／Loginの両Commit順、最終期限到達と全Rollbackである。local SQLiteのDDL／fixture検証はこの契約の局所検証であり、実D1／Provider／Browser試験の証明にはしない。

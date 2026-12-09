@@ -107,6 +107,7 @@ CLI stateから作り直す場合は、このtest-only directoryだけを削除�
 auth-only / Preview fixture suiteの適用履歴を維持する。Production bindingや新しいproof infrastructureは追加しない。
 #1173は同じ設定でProvider identity migration `0013`を`PROVIDER_MIGRATIONS`に分離する。
 全Production schemaを必要とする隔離seed・readback試験とProvider identity migration試験は予約migrationに加えて適用する。
+#1191は`0014`を`AUTH_FLOW_MIGRATIONS`へ渡す。全Production schemaを使う隔離評価とpre-auth・Invitationのupgrade試験で適用する。
 将来#608のServer Clock、Provider Stub、Concurrency Barrierを注入する業務境界は、
 既存の詳細設計を正とし、本bootstrapで業務fixtureや新しい業務契約を確定しない。
 

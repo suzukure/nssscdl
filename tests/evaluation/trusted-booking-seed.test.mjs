@@ -54,6 +54,10 @@ function commitFixture(f, seed) {
   f.sqlite.prepare("INSERT INTO notification_outbox VALUES ('new-intent',?,NULL,NULL)").run(t);
   f.sqlite.exec("COMMIT");
 }
+const unexpectedAuthWrites = [
+  `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}',1,1801)`,
+  `INSERT INTO student_invitations VALUES ('${"b".repeat(64)}','invitation','student_invitation','fixture@example.test',1,259201,NULL,NULL)`,
+];
 const snapshot = (f) => JSON.stringify(f.sqlite.prepare("SELECT * FROM student_sessions ORDER BY id").all());
 
 // Existing VM seam, with real prepare/checkOwned/inspection bodies and private
@@ -287,8 +291,12 @@ test("#937: dispose precedes handoff; repeated seed never batches or transports 
     assert.equal(snapshot(f) === before, true); assert.equal(f.batches(), 1); assert.equal(called, 1);
   } finally { f.sqlite.close(); }
 });
-test("#937: missing schema / history / changed schema stop before seed write", async () => {
-  for (const sql of ["DROP TABLE d1_migrations", "DELETE FROM d1_migrations WHERE id=12", "DROP INDEX ix_slots_month_start", "CREATE TABLE extra(id TEXT)"]) {
+test("#937: missing history, changed schema and nonempty auth tables stop before seed write", async () => {
+  for (const sql of [
+    "DROP TABLE d1_migrations", "DELETE FROM d1_migrations WHERE id=12",
+    "DELETE FROM d1_migrations WHERE name='0014_student_preauth_invitation.sql'",
+    "DROP INDEX ix_slots_month_start", "CREATE TABLE extra(id TEXT)", ...unexpectedAuthWrites,
+  ]) {
     const f = fixture(); let called = 0;
     try {
       f.sqlite.exec(sql);
@@ -360,6 +368,24 @@ test("#937: partial / foreign-owner / tampered results fail closed without readb
         assert.equal(f.sqlite.prepare("SELECT total_changes() AS n").get().n, changes);
       });
     } finally { f.sqlite.close(); }
+  }
+});
+test("#1191: unexpected pre-auth or Invitation writes fail both readback paths", async () => {
+  for (const insert of unexpectedAuthWrites) {
+    for (const mode of ["unchanged", "positive"]) {
+      const f = await ownedFixture();
+      try {
+        if (mode === "positive") commitFixture(f, f.seed);
+        f.sqlite.exec(insert);
+        const changes = f.sqlite.prepare("SELECT total_changes() AS n").get().n;
+        await assert.rejects(inspect(f, mode), fixed);
+        await spent(f);
+        assert.equal(f.sqlite.prepare("SELECT total_changes() AS n").get().n, changes);
+        assert.equal(f.batches(), 1);
+        assert.equal(f.disposals(), 1);
+        assert.equal(lstatSync(f.persist).isDirectory(), true);
+      } finally { f.close(); }
+    }
   }
 });
 test("#937: unknown / old ID / unknown baseline / read error never assert committed", async () => {

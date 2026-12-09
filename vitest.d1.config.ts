@@ -11,7 +11,8 @@ export default defineConfig(async () => {
     const version = Number(migration.name.slice(0, 4));
     return version > 6 && version <= 12;
   });
-  const providerMigrations = productionMigrations.filter((migration) => Number(migration.name.slice(0, 4)) > 12);
+  const providerMigrations = productionMigrations.filter((migration) => Number(migration.name.slice(0, 4)) === 13);
+  const authFlowMigrations = productionMigrations.filter((migration) => Number(migration.name.slice(0, 4)) > 13);
   const authIntegritySql = await readFile("./migrations/validation/student_auth.sql", "utf8");
   // This SQL file contains independent statements, with no embedded semicolons.
   const reservationIntegrityScans = (await readFile("./migrations/validation/reservation.sql", "utf8"))
@@ -27,6 +28,7 @@ export default defineConfig(async () => {
           AUTH_INTEGRITY_SQL: authIntegritySql,
           RESERVATION_MIGRATIONS: reservationMigrations,
           PROVIDER_MIGRATIONS: providerMigrations,
+          AUTH_FLOW_MIGRATIONS: authFlowMigrations,
           RESERVATION_INTEGRITY_SCANS: reservationIntegrityScans,
         } },
       }),

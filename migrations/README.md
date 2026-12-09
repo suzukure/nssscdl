@@ -19,6 +19,7 @@ Production D1 schemaの正本は番号順に一度だけ適用するversioned mi
 | `0011_audit_notifications.sql` | 成功Audit・Intent・初回配送Outbox |
 | `0012_reservation_indexes.sql` | 予約系Index・予約確認Intentのpartial UNIQUE |
 | `0013_student_provider_identity.sql` | 生徒連絡先・Google stable binding・登録mode singleton |
+| `0014_student_preauth_invitation.sql` | 生徒pre-auth・Invitationとpending招待のpartial UNIQUE |
 
 #867は詳細設計 §2〜3のProduction予約DDLを追加し、`command_guards`を再作成・再定義せず再利用する。
 `tests/fixtures/d1/migrations/`の番号・test-only schemaは独立であり、Productionの適用履歴へ流用しない。
@@ -42,8 +43,10 @@ Studentと初期SecurityAccessの同一batch作成、発行前後のGuard、停�
 予約migration testは同じfile-isolated DBへProduction予約 `0007`〜`0012`を追加適用する。
 #1173は詳細設計 §9.1の連絡先・binding・登録modeのみを追加する。初期mode行の投入・backfillはせず、欠損をopenと解釈しない。
 `tests/d1/student-provider-identity-migration.test.ts`は既存の有効な認証・予約行を保持して`0013`を追加適用し、DDL・制約・Index・既存Integrityを検証する。
-全Production schemaを要求する隔離評価の履歴・fingerprint・空table・readback検査も`0013`まで同期し、従来の認証のみ・予約のみのmigration試験は独立のままとする。
-これはlocal D1の部分証拠であり、Provider接続、登録判定、Account紐付けや削除Command、実環境への適用を証明しない。
+#1191は詳細設計 §9.1 / §9.3のpre-auth・Invitationを追加する。初期行の投入・backfillは行わない。
+`tests/d1/student-preauth-invitation-migration.test.ts`は有効データのある`0001`〜`0013`から更新し、新2表のDDL制約・既存行・Session View・Integrityを確認する。
+全Production schemaを要求する隔離評価の履歴・fingerprint・空table・readback検査は`0014`まで同期する。認証のみ・予約のみのmigration試験は独立のままとする。
+追加migrationの検証範囲はlocal D1の保存面と既存データ保持とする。実行時の期限判定、招待の再発行・消費と原子性、Provider連携、実環境への適用は後続の検証対象とする。
 既存Preview testの予約fixture適用履歴は維持する。
 本変更はProduction binding / route / deploy / Provider flow / auth Adapterを接続しない。
 対象環境での検証・activation Gateは詳細設計 §8.6を正とする。
