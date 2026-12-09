@@ -433,6 +433,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加する。Cookie / CSRF、招待発行・再発行・消費、Provider flowは後続実装とする。
+
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 
 本Issueは文書・PlantUML正本のみで、実Provider通信・対象D1検証・route activationをしない。Googleの設定issuer／endpoint／RS256・鍵取得・client_secret_post・S256対応、Turnstile hostname / action、Resendの受付／結果不明／安全なRetry根拠は実Providerで未検証。これらをProviderが保証するという記述ではなく、Adapterが満たす検証契約とする。設定・互換性を確認できない経路はfail-closedし、外部事実と本契約が矛盾する場合は推測で変更せず人間判断へ戻す。

@@ -12,9 +12,9 @@ const count = async () => {
     .all<{ name: string }>()).results;
   return Promise.all(tables.map(async ({ name }) => sql(`SELECT COUNT(*) AS n FROM ${name}`).first<number>("n")));
 };
-beforeAll(async () => { await applyD1Migrations(db, [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS]); });
+beforeAll(async () => { await applyD1Migrations(db, [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS, ...env.AUTH_FLOW_MIGRATIONS]); });
 
-it.each(["student_session_identity_is_immutable", "ix_slots_month_start", "ix_google_bindings_account"])(
+it.each(["student_session_identity_is_immutable", "ix_slots_month_start", "ix_google_bindings_account", "ux_student_invitation_pending"])(
   "[#898 seed fail-closed] missing/changed schema object %s is rejected before writing", async (name) => {
     const object = await sql("SELECT type, sql FROM sqlite_master WHERE name=?").bind(name).first<{ type: string; sql: string }>();
     await sql(`DROP ${object!.type} ${name}`).run();
@@ -49,6 +49,20 @@ it("[#1173 seed fail-closed] a pre-existing registration mode is not an empty DB
     expect(await sql("SELECT mode FROM student_registration_settings").first("mode")).toBe("invitation_only");
     expect(await sql("SELECT COUNT(*) AS n FROM students").first("n")).toBe(0);
   } finally { await sql("DELETE FROM student_registration_settings").run(); }
+});
+
+it.each([
+  ["student_auth_preauth", `('${"a".repeat(64)}',1,1801)`],
+  ["student_invitations", `('${"b".repeat(64)}','invitation','student_invitation','fixture@example.test',1,259201,NULL,NULL)`],
+])("[#1191 seed fail-closed] pre-existing %s rows refuse seed", async (table, values) => {
+  const read = async () => (await sql(`SELECT * FROM ${table}`).all()).results;
+  await sql(`INSERT INTO ${table} VALUES ${values}`).run();
+  try {
+    const before = await read();
+    await expect(seedTrustedStudents(db, validation)).rejects.toThrow("TRUSTED_LOCAL_SEED_FAILED");
+    expect(await read()).toEqual(before);
+    expect((await count()).reduce((total, n) => total + (n ?? 0), 0)).toBe(1);
+  } finally { await sql(`DELETE FROM ${table}`).run(); }
 });
 
 it("[#898 seed fail-closed] absent reservation migrations cannot be mistaken for the full Production schema", async () => {
