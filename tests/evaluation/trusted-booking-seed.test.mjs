@@ -57,6 +57,8 @@ function commitFixture(f, seed) {
 const preauthWrite = `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}',1,1801)`;
 const googleWrite = `INSERT INTO student_google_flows VALUES ('flow','${"a".repeat(64)}','student_google_login','${"b".repeat(64)}','${"c".repeat(64)}',NULL,'https://student.example.test/api/auth/student/google/callback',NULL,1,601,NULL,NULL,NULL)`;
 const magicWrite = `INSERT INTO student_magic_challenges VALUES ('${"d".repeat(64)}','student_magic_register',NULL,'fixture@example.test','fixture@example.test',NULL,1,901,NULL,NULL)`;
+const proofWrite = `INSERT INTO student_registration_proofs VALUES ('${"a".repeat(64)}','flow','student_google_login','https://issuer.example.test','subject','fixture@example.test','fixture@example.test',NULL,2,3)`;
+const rateWrite = `INSERT INTO student_auth_rate_events VALUES ('event','magic_source','${"b".repeat(64)}',2)`;
 const unexpectedAuthWrites = [
   preauthWrite,
   `INSERT INTO student_invitations VALUES ('${"b".repeat(64)}','invitation','student_invitation','fixture@example.test',1,259201,NULL,NULL)`,
@@ -91,8 +93,8 @@ async function ownedFixture(baselineFault) {
     check: ok => { if (!ok) throw failure(); },
     seedTrustedStudents, verifyBookingReadback, verifyBookingUnchanged, validation, migrations,
     captureBookingBaseline: async (db, rules) => {
-      // Keep the valid Google FK parent unchanged across readback.
-      if (baselineFault === "google-parent") f.sqlite.exec(preauthWrite);
+      // Keep the valid pre-auth FK parent unchanged across readback.
+      if (baselineFault === "preauth-parent") f.sqlite.exec(preauthWrite);
       const baseline = await captureBookingBaseline(db, rules);
       if (baselineFault === "unknown-baseline") return Object.freeze({});
       if (baselineFault === "spent-baseline") await verifyBookingUnchanged(db, rules, baseline);
@@ -302,6 +304,9 @@ test("#937: missing history, changed schema and nonempty auth tables stop before
     "DELETE FROM d1_migrations WHERE name='0014_student_preauth_invitation.sql'",
     "DELETE FROM d1_migrations WHERE name='0015_student_google_magic_flows.sql'",
     "DROP INDEX ix_slots_month_start", "DROP INDEX ux_student_google_pending", "DROP INDEX ux_student_magic_pending",
+    "DELETE FROM d1_migrations WHERE name='0016_student_registration_proofs_rate_events.sql'",
+    "DROP INDEX ix_student_auth_rate_window",
+    `${preauthWrite}; ${proofWrite}`, rateWrite,
     "CREATE TABLE extra(id TEXT)", ...unexpectedAuthWrites, `${preauthWrite}; ${googleWrite}`, magicWrite,
   ]) {
     const f = fixture(); let called = 0;
@@ -377,10 +382,10 @@ test("#937: partial / foreign-owner / tampered results fail closed without readb
     } finally { f.sqlite.close(); }
   }
 });
-test("#1193: unexpected auth writes fail both readback paths", async () => {
-  for (const insert of [...unexpectedAuthWrites, googleWrite, magicWrite]) {
+test("#1195: unexpected auth writes fail both readback paths", async () => {
+  for (const insert of [...unexpectedAuthWrites, googleWrite, magicWrite, proofWrite, rateWrite]) {
     for (const mode of ["unchanged", "positive"]) {
-      const f = await ownedFixture(insert === googleWrite ? "google-parent" : undefined);
+      const f = await ownedFixture((insert === googleWrite || insert === proofWrite) ? "preauth-parent" : undefined);
       try {
         if (mode === "positive") commitFixture(f, f.seed);
         f.sqlite.exec(insert);

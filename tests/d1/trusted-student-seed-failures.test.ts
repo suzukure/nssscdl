@@ -15,7 +15,7 @@ const count = async () => {
 beforeAll(async () => { await applyD1Migrations(db, [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS, ...env.AUTH_FLOW_MIGRATIONS]); });
 
 it.each(["student_session_identity_is_immutable", "ix_slots_month_start", "ix_google_bindings_account", "ux_student_invitation_pending",
-  "ux_student_google_pending", "ux_student_magic_pending"])(
+  "ux_student_google_pending", "ux_student_magic_pending", "ix_student_auth_rate_window"])(
   "[#898 seed fail-closed] missing/changed schema object %s is rejected before writing", async (name) => {
     const object = await sql("SELECT type, sql FROM sqlite_master WHERE name=?").bind(name).first<{ type: string; sql: string }>();
     await sql(`DROP ${object!.type} ${name}`).run();
@@ -69,7 +69,9 @@ it.each([
 it.each([
   ["student_google_flows", `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}',1,1801)`, `INSERT INTO student_google_flows VALUES ('flow','${"a".repeat(64)}','student_google_login','${"b".repeat(64)}','${"c".repeat(64)}',NULL,'https://student.example.test/api/auth/student/google/callback',NULL,1,601,NULL,NULL,NULL)`],
   ["student_magic_challenges", null, `INSERT INTO student_magic_challenges VALUES ('${"d".repeat(64)}','student_magic_register',NULL,'fixture@example.test','fixture@example.test',NULL,1,901,NULL,NULL)`],
-])("[#1193 seed fail-closed] refuses nonempty %s", async (table, parent, insert) => {
+  ["student_registration_proofs", `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}',1,1801)`, `INSERT INTO student_registration_proofs VALUES ('${"a".repeat(64)}','flow','student_google_login','https://issuer.example.test','subject','fixture@example.test','fixture@example.test',NULL,2,3)`],
+  ["student_auth_rate_events", null, `INSERT INTO student_auth_rate_events VALUES ('event','magic_source','${"b".repeat(64)}',2)`],
+])("[#1195 seed fail-closed] refuses nonempty %s", async (table, parent, insert) => {
   const read = async () => (await sql(`SELECT * FROM ${table}`).all()).results;
   await db.batch(parent ? [sql(parent), sql(insert)] : [sql(insert)]);
   try {

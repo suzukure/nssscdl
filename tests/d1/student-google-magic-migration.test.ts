@@ -25,7 +25,8 @@ async function integrity() {
 }
 
 beforeAll(async () => {
-  const [preauthMigration, ...newMigrations] = env.AUTH_FLOW_MIGRATIONS;
+  const [preauthMigration, googleMagicMigration] = env.AUTH_FLOW_MIGRATIONS;
+  const newMigrations = [googleMagicMigration];
   const upgradeBase = [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS, preauthMigration];
   const oldMigrations = [...env.AUTH_MIGRATIONS, ...upgradeBase];
   const versions = oldMigrations.map((migration: { name: string }) => migration.name.slice(0, 4));
