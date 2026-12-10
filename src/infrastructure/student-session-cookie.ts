@@ -1,9 +1,6 @@
 // Shared #842 / #865 HTTP-infrastructure parser; raw token stays transient.
-export function isCanonicalToken(value: string): boolean {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) return false;
-  const bytes = atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=");
-  return bytes.length === 32 && btoa(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") === value;
-}
+import { isCanonicalToken } from "../application/student-auth-primitives";
+export { isCanonicalToken };
 
 export function studentSessionToken(request: Request): string | null {
   const matches = (request.headers.get("cookie") ?? "").split(";")

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { StudentAccessError } from "../../src/application/student-access-guard";
 import { D1StudentAccessGuard, type StudentAccessD1 } from "../../src/infrastructure/d1-student-access-guard";
 import { hashToken, request, source, token } from "../integration/student-session-fixture";
@@ -119,6 +119,20 @@ it.each(["session", "prepare", "bind", "all", "unsuccessful"])(
     }
   },
 );
+
+it("[#1197 Guard] abstracts digest failure before the Primary read", async () => {
+  const fixture = await source();
+  const digest = vi.spyOn(crypto.subtle, "digest").mockRejectedValue(new Error("synthetic private detail"));
+  try {
+    const result = new D1StudentAccessGuard(fixture.database).resolve(request());
+    await expect(result).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE", message: "SERVICE_UNAVAILABLE" });
+    await expect(result).rejects.not.toHaveProperty("cause");
+    expect(digest).toHaveBeenCalledTimes(1);
+    expect(fixture.withSession).not.toHaveBeenCalled();
+  } finally {
+    digest.mockRestore();
+  }
+});
 
 it("[#842 HTTPS] fails closed without weakening Secure for local fixtures", async () => {
   const fixture = await source();

@@ -1,5 +1,18 @@
 # Tests
 
+## #1197 生徒認証の共通プリミティブ（部分証拠）
+
+`unit/student-auth-primitives.test.ts` はApplication §10.2〜3・§10.5〜6とD1 §8.2・§9.1に従い、乱数要求のbyte数と呼出の独立性、canonical形式の境界、独立固定vectorによるhash・S256・CSRFのdomain分離・Rate Limit key、暗号API障害の抽象化を検証する。Non-Gmail、ASCII atext保持、dot位置、引用符・非ASCII local-part・domain literal・URL部品の拒否、IDNA、trim、同一／別のメールkeyも固定期待値で検証する。
+
+| 既存要求・試験 | 対応する部分証拠 |
+| --- | --- |
+| REQ-203 / AC-203-003 / TC-F-203-02 | Non-Gmail入力の受理と正規化 |
+| REQ-205 / AC-205-001〜002 / TC-F-205-01〜02 | 同一／別のemail key |
+| REQ-210 / AC-210-002〜003・007 / TC-F-210-02〜03・06 | 送信先の正規化と送信元・送信先key導出。Application §10.6のdomain境界（ASCII／IDNA変換後の末尾dot、canonical／非canonical IPv4 host、IPv4／IPv6 domain literal）を正規化・送信先key導出の双方で拒否することを確認 |
+| REQ-202 / 203 / 204 / 207、Application §10.9の対応TC群 | token形式・hash・PKCE／CSRF導出および既存Session解決の入力契約 |
+
+Guardのhash障害時にPrimary readへ進まず安全な503分類を返すことを `unit/d1-student-access-guard.test.ts` で確認する。既存Cookie／Guard／CSRFとPreview／Confirm、CSRF GET、default Workerの試験を回帰対象とする。既存TC全体の判定には、認証・登録・招待の実行時flow、Rate Limit予約・時間窓、Provider配送と後続の受入試験が必要となる。
+
 ## #1191 生徒pre-auth・Invitation migration（local D1部分証拠）
 
 `d1/student-preauth-invitation-migration.test.ts`はfile-isolated `AUTH_DB`で有効な認証・予約データ、0013の連絡先・binding・登録modeを用意して`0014`を一度適用する。既存schema / row / Session View、migration ledgerの既存行、FK / 認証Integrity / 12予約scanを照合し、新2表が空であることを確認する。正当な行の保存、hash・NOT NULL・purpose・固定期限差分の制約、期限に依存しないpending一意性、消費済み・superseded行との併存を検証する。

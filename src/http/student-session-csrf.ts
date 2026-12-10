@@ -1,3 +1,4 @@
+import { deriveStudentSessionCsrfToken } from "../application/student-auth-primitives";
 import { isCanonicalToken, studentSessionToken } from "../infrastructure/student-session-cookie";
 import { StudentAccessError } from "../application/student-access-guard";
 
@@ -5,11 +6,7 @@ import { StudentAccessError } from "../application/student-access-guard";
 // or Guard Context is accepted; the canonical raw Cookie stays transient.
 export async function createStudentSessionCsrfToken(rawSessionToken: string): Promise<string> {
   try {
-    if (!isCanonicalToken(rawSessionToken)) throw new Error();
-    const digest = await crypto.subtle.digest("SHA-256",
-      new TextEncoder().encode("student-csrf-v1:" + rawSessionToken));
-    return btoa(String.fromCharCode(...new Uint8Array(digest)))
-      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return await deriveStudentSessionCsrfToken(rawSessionToken);
   } catch {
     throw new StudentAccessError("SERVICE_UNAVAILABLE");
   }
@@ -44,9 +41,9 @@ export class StudentSessionCsrf {
     if (request.headers.get("origin") !== origin ||
         (fetchSite !== null && fetchSite !== "same-origin")) return false;
     const actual = request.headers.get("x-csrf-token");
-    const rawToken = studentSessionToken(request);
-    if (actual === null || !isCanonicalToken(actual) || rawToken === null) return false;
     try {
+      const rawToken = studentSessionToken(request);
+      if (actual === null || !isCanonicalToken(actual) || rawToken === null) return false;
       const expected = await createStudentSessionCsrfToken(rawToken);
       return constantTimeEqual(actual, expected);
     } catch {

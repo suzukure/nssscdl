@@ -388,6 +388,8 @@ Admin Account / Sessionは別の物理境界とし、このStudent専用Tableへ
 
 発行Adapterは暗号学的乱数32 byteを生成し、paddingなしbase64urlの43文字をopaque tokenとする。受信はcanonicalな同形式（decode後32 byte、再encode一致）だけを受け付け、Worker内でそのASCII tokenのSHA-256を計算してlowercase hex 64文字を`token_hash`に保存・検索する。高entropy tokenの照合用hashであり、Password hashingやProvider credentialの保存方式ではない。生token、Cookie、hashをLog / Audit / View / Expected State Tokenへ入れない。DBから生tokenを復元・発行しない。token_hash UNIQUE衝突時は発行失敗とし、既存SessionをUPSERTで上書きしない。
 
+#1197のSession Guardは共通認証プリミティブのcanonical検査とhash導出を利用する。§9.1の認証tokenにも同じ生成・検査・hash導出を使用する。
+
 Browserへの新CookieはSession発行batchの正常Commit後だけ返し、Secure / HttpOnlyと`06a_APICommonPrinciples.md` §10のCookie / CSRF境界を適用する。Cookie名・SameSite / Path / prefixおよびCSRF wireは`01_StudentReservationApplication.md` §10を正とし、route接続は後続実装の責務である。ClientのStudent ID / Account ID / Role headerをSession検索の代替にしない。
 
 ### 8.3 Request解決と重要Student Writeのstable predicate

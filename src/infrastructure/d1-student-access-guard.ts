@@ -1,3 +1,4 @@
+import { hashStudentAuthToken } from "../application/student-auth-primitives";
 import { studentSessionToken } from "./student-session-cookie";
 import {
   StudentAccessError,
@@ -56,14 +57,12 @@ export class D1StudentAccessGuard implements StudentAccessGuard {
   // Application §10.3 CSRF/Origin before business authorization / Write.
   async resolve(request: Request): Promise<StudentSessionResolution> {
     if (new URL(request.url).protocol !== "https:") throw new StudentAccessError("SERVICE_UNAVAILABLE");
-    const token = studentSessionToken(request);
-    if (token === null) return { status: "unauthenticated" };
-
     let tokenHash: string;
     let rows: AccessRow[];
     try {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-      tokenHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      const token = studentSessionToken(request);
+      if (token === null) return { status: "unauthenticated" };
+      tokenHash = await hashStudentAuthToken(token);
       const result = await this.database.withSession("first-primary")
         .prepare(lookupSql).bind(tokenHash).all<AccessRow>();
       if (!result.success || !Array.isArray(result.results)) throw new StudentAccessError("SERVICE_UNAVAILABLE");
