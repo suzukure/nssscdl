@@ -21,6 +21,7 @@ Production D1 schemaの正本は番号順に一度だけ適用するversioned mi
 | `0013_student_provider_identity.sql` | 生徒連絡先・Google stable binding・登録mode singleton |
 | `0014_student_preauth_invitation.sql` | 生徒pre-auth・Invitationとpending招待のpartial UNIQUE |
 | `0015_student_google_magic_flows.sql` | 生徒Google flow・Magic Link Challengeと各pendingのpartial UNIQUE |
+| `0016_student_registration_proofs_rate_events.sql` | 生徒Registration proof・Rate Limitイベントと時間窓Index |
 
 #867は詳細設計 §2〜3のProduction予約DDLを追加し、`command_guards`を再作成・再定義せず再利用する。
 `tests/fixtures/d1/migrations/`の番号・test-only schemaは独立であり、Productionの適用履歴へ流用しない。
@@ -48,7 +49,9 @@ Studentと初期SecurityAccessの同一batch作成、発行前後のGuard、停�
 `tests/d1/student-preauth-invitation-migration.test.ts`は有効データのある`0001`〜`0013`から更新し、新2表のDDL制約・既存行・Session View・Integrityを確認する。
 #1193は詳細設計 §9.1 / §9.3のGoogle flow・Magic Link Challengeを追加する。初期行の投入・backfillは行わない。
 `tests/d1/student-google-magic-migration.test.ts`は有効データのある`0001`〜`0014`から更新し、両表のDDL・既存schema / row / Session View / Integrity保持を検証する。
-全Production schemaを要求する隔離評価の履歴・fingerprint・空table・readback検査は`0015`まで同期する。認証のみ・予約のみのmigration試験は独立のままとする。
+#1195は詳細設計 §9.1 / §9.3のRegistration proof・Rate Limitを初期行の投入やbackfillなしで追加する。
+`tests/d1/student-registration-proofs-rate-events-migration.test.ts`は有効データのある`0001`〜`0015`から更新し、両表のDDL・時間窓Indexと既存schema / row / ledger / Session View / Integrityの保持を照合する。
+全Production schemaを要求する隔離評価の履歴・fingerprint・空table・readback検査は`0016`まで同期する。認証のみ・予約のみのmigration試験は独立のままとする。
 追加migrationの検証範囲はlocal D1の保存面と既存データ保持とする。実行時の期限判定、招待の再発行・消費と原子性、Provider連携、実環境への適用は後続の検証対象とする。
 既存Preview testの予約fixture適用履歴は維持する。
 本変更はProduction binding / route / deploy / Provider flow / auth Adapterを接続しない。

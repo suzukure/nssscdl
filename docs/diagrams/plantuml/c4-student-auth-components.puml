@@ -8,7 +8,7 @@ Person(student, "Student", "Chooses Google or Magic Link; confirms registration 
 System_Ext(google, "Google OIDC", "Authorization Code Flow; external compatibility must be verified.")
 System_Ext(turnstile, "Cloudflare Turnstile", "Public Magic Link abuse mitigation.")
 System_Ext(mail, "Resend", "Sends short-lived links; delivery is not authentication.")
-ContainerDb(db, "Main Database", "Cloudflare D1", "Account, binding, flow, registration and opaque Session authority. Google flow / Magic Challenge tables: migration 0015.")
+ContainerDb(db, "Main Database", "Cloudflare D1", "Account, binding, flow, registration and opaque Session authority. Google flow / Magic Challenge tables: migration 0015. Registration proof / Rate Limit tables: migration 0016.")
 
 Container_Boundary(worker, "Application Worker - single deploy unit") {
   Component(ui, "Student Auth UI", "Web UI", "Same-origin CSRF fetch; explicit Magic consume; registration. No bearer localStorage.")

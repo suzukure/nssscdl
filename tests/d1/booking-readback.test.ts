@@ -88,7 +88,7 @@ it("[#1000 / #937 / TC-F-003-01 / TC-NF-914-04 partial] real D1 no-cookie unchan
     await consumed(negativeBaseline);
     const tableNames = (await read.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != '_cf_METADATA' ORDER BY name")
       .all<{ name: string }>()).results.map((row) => row.name);
-    expect(tableNames.length).toBe(26); // Production 0001–0015 plus migration history.
+    expect(tableNames.length).toBe(28); // Production 0001–0016 plus migration history.
     const faults: BookingReadPort[] = tableNames.map((table) => seam((row) => {
       const rows = JSON.parse(String(row[table])) as Record<string, unknown>[];
       // Even a stored timestamp-only change must fail; empty tables cannot grow.
