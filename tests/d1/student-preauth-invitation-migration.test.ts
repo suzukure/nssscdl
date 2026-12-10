@@ -22,7 +22,7 @@ beforeAll(async () => {
   const oldMigrations = [...env.AUTH_MIGRATIONS, ...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS];
   const versions = oldMigrations.map((migration: { name: string }) => migration.name.slice(0, 4));
   expect(versions).toEqual(Array.from({ length: 13 }, (_, i) => String(i + 1).padStart(4, "0")));
-  const newMigrations = env.AUTH_FLOW_MIGRATIONS;
+  const newMigrations = env.AUTH_FLOW_MIGRATIONS.filter((migration: { name: string }) => migration.name.startsWith("0014_"));
   expect(newMigrations.map((migration: { name: string }) => migration.name))
     .toEqual(["0014_student_preauth_invitation.sql"]);
 

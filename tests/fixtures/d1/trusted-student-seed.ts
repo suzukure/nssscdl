@@ -1,5 +1,5 @@
 // #898: operator/test-owned, dedicated local DB only. Never import from src.
-// Caller applies Production 0001–0014 once and supplies the existing
+// Caller applies Production 0001–0015 once and supplies the existing
 // validation SQL. No migration, reset, remote selection, logging or retry here.
 interface SeedStatement {
   bind(...values: unknown[]): SeedStatement;
@@ -27,15 +27,16 @@ const tables = [
   "admin_holds", "business_audit_logs", "command_guards", "group_lessons", "lesson_slots",
   "notification_intents", "notification_outbox", "reservation_absences",
   "reservation_classification_overrides", "reservation_monthly_count_overrides", "schedule_months",
-  "slot_occupancies", "student_accounts", "student_auth_preauth", "student_contacts", "student_google_bindings", "student_invitations",
+  "slot_occupancies", "student_accounts", "student_auth_preauth", "student_contacts", "student_google_bindings",
+  "student_google_flows", "student_invitations", "student_magic_challenges",
   "student_monthly_lesson_configs", "student_registration_settings", "student_reservations",
   "student_security_access", "student_sessions", "students",
 ];
 const now = "CAST(strftime('%s','now') AS INTEGER)";
-// Fingerprint of type/name/table/SQL (sorted by name), from Production 0001–0014.
+// Fingerprint of type/name/table/SQL (sorted by name), from Production 0001–0015.
 // Whitespace outside SQL string literals is ignored; CHECK/FK/Index/Trigger/View
 // definitions and unknown objects must match, not merely the table names.
-const schemaFingerprint = "34c643238a16289eaf02a4c004fe4c20ba562f7f5476c13fc3eedbf1db9d9b57";
+const schemaFingerprint = "df9eda50822d4b54eecc04637bf79cc251e284d72d63d6681a2a81169bc235e4";
 const normalize = (sql: string) => sql.replace(/'[^']*(?:''[^']*)*'|\s+/g,
   (part) => part.startsWith("'") ? part : "").replace(/;$/, "");
 const hexHash = async (value: string) => Array.from(new Uint8Array(
