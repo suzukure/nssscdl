@@ -22,7 +22,7 @@ function fixture() {
   return db;
 }
 
-test("#904 local migration fixture: 14 authoritative DDLs and all existing scans; no mutation", () => {
+test("#904 local migration fixture: 15 authoritative DDLs and all existing scans; no mutation", () => {
   const db = fixture();
   try {
     const first = checkDatabase(db, names);
@@ -40,6 +40,12 @@ test("#904 refuses nonempty data, unknown schema, changed constraints and incomp
     "DELETE FROM d1_migrations WHERE name='0013_student_provider_identity.sql'",
     "DELETE FROM d1_migrations WHERE name='0014_student_preauth_invitation.sql'",
     "DROP INDEX ux_student_invitation_pending",
+    "DELETE FROM d1_migrations WHERE name='0015_student_google_magic_flows.sql'",
+    "DROP INDEX ux_student_google_pending",
+    "DROP INDEX ux_student_magic_pending",
+    `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}',1,1801);
+      INSERT INTO student_google_flows VALUES ('flow','${"a".repeat(64)}','student_google_login','${"b".repeat(64)}','${"c".repeat(64)}',NULL,'https://student.example.test/api/auth/student/google/callback',NULL,1,601,NULL,NULL,NULL)`,
+    `INSERT INTO student_magic_challenges VALUES ('${"d".repeat(64)}','student_magic_register',NULL,'fixture@example.test','fixture@example.test',NULL,1,901,NULL,NULL)`,
     `INSERT INTO student_auth_preauth VALUES ('${"a".repeat(64)}', 1, 1801)`,
     `INSERT INTO student_invitations VALUES ('${"b".repeat(64)}', 'invitation', 'student_invitation', 'fixture@example.test', 1, 259201, NULL, NULL)`,
     "INSERT INTO student_registration_settings VALUES (1, 'open')",

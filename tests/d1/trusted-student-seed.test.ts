@@ -37,7 +37,7 @@ const unchanged = async (before: Uint8Array) => {
 };
 beforeAll(async () => {
   expect([...env.AUTH_MIGRATIONS, ...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS, ...env.AUTH_FLOW_MIGRATIONS].map((m: { name: string }) => m.name.slice(0, 4)))
-    .toEqual(Array.from({ length: 14 }, (_, i) => String(i + 1).padStart(4, "0")));
+    .toEqual(Array.from({ length: 15 }, (_, i) => String(i + 1).padStart(4, "0")));
   await applyD1Migrations(db, [...env.RESERVATION_MIGRATIONS, ...env.PROVIDER_MIGRATIONS, ...env.AUTH_FLOW_MIGRATIONS]);
   await checkTrustedSeedIntegrity(db, validation);
   seed = await seedTrustedStudents(db, validation);

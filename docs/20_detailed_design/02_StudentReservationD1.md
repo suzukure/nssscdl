@@ -523,7 +523,7 @@ ProductionおよびProduction相当の共有環境では、予約migrationの前
 
 ### 9.1 正本・最小保存面
 
-HTTP / Cookie / CSRF / Provider validationは`01_StudentReservationApplication.md` §10を正とする。以下は同じ業務D1に保存する認証flowのDDL契約である。#1173の`0013`はcontacts / binding / 登録mode、#1191の`0014`はpre-auth / Invitationを追加する。[Production migrationの適用順](../../migrations/README.md)を参照する。残るDDLは後続実装とする。§8のTable / View / predicateを変更せず、Profile変更・Invitation管理・削除Command全体の実装を追加しない。§8のAccountへ接続するbinding／所有確認／登録許可を定義する。
+HTTP / Cookie / CSRF / Provider validationは`01_StudentReservationApplication.md` §10を正とする。以下は同じ業務D1に保存する認証flowのDDL契約である。#1173の`0013`はcontacts / binding / 登録mode、#1191の`0014`はpre-auth / Invitation、#1193の`0015`はGoogle flow / Magic Link Challengeを追加する。[Production migrationの適用順](../../migrations/README.md)を参照する。残るDDLは後続実装とする。§8のTable / View / predicateを変更せず、Profile変更・Invitation管理・削除Command全体の実装を追加しない。§8のAccountへ接続するbinding／所有確認／登録許可を定義する。
 
 ```sql
 CREATE TABLE student_contacts (
@@ -653,5 +653,6 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 §8 migration後、contacts / binding / 登録mode、pre-auth / Invitation、Google / Magic flow、proof、Rate Limitの順で必要なschemaを追加する。#841の§8 Guard migrationだけでは本節のProvider flowを有効化しない。適用済みmigrationや`student_session_access_v1`の意味を変えず、flow実装前に各追加保存面のmigration・一意性・FK・CHECK assertを揃える。対象環境の原子性・Server時刻・先行Commit可視性は引き続き§8.6のGateとする。
 #1173の`0013`は初期mode行を作らず、既存認証・予約行を変えない。連絡先・binding・modeのDDL制約と既存Integrityのlocal D1部分検証のみを[tests/README.md](../../tests/README.md)に記録し、明示的なmode provisioning・Provider flow実装・有効化とは区別する。
 #1191の`0014`はpre-auth / Invitationを空で追加する。local D1の検証は§9.1の固定期限差分・pending index・既存schema / row / View / Integrity保持を対象とする。実行時期限、再発行と消費の原子性は後続flowの検証対象とする。
+#1193の`0015`はGoogle flow / Magic Link Challengeを空で追加する。[local D1試験](../../tests/README.md)は§9.1のhash・FK・固定期限差分・pending indexと既存schema / row / View / Integrityの保持を照合する。claim・consume・supersedeの条件付き更新および原子性は§9.2の後続検証に含める。
 
 検証はApplication §10.9の既存AC / TCへ対応付ける。追加確認はclaim replay／old claimed callback、Magic同宛先並行再要求とconsume、登録mode／招待再発行race、同identity／同email並行登録、メール変更後旧Challenge、停止・削除／Loginの両Commit順、最終期限到達と全Rollbackである。local SQLiteのDDL／fixture検証はこの契約の局所検証であり、実D1／Provider／Browser試験の証明にはしない。
