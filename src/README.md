@@ -5,6 +5,8 @@ Application source code will live here. Planned areas include web/UI, API, appli
 `index.ts` はApplication Workerの最小ES modules entrypointで、現在はすべてのRequestにHTTP 503を返す。
 公開業務Endpointは未接続。開発基盤の技術契約と残りのbootstrapは [config/README.md](../config/README.md) を参照する。
 
+#1197の `application/student-auth-primitives.ts` はStudent認証専用のtoken生成・canonical検査・hash、S256 PKCE、Session／pre-auth別CSRF、メール正規化とRate Limit key導出を提供する。設計正本はApplication §10.2〜3・§10.5〜6、D1 §8.2・§9.1。既存Session Cookie parser、Guard、Session CSRFが共用する。送信元keyの入力はplatformが保証するcanonical IP文字列とし、取得はcallerの責務とする。
+
 #899の評価用3 GET合成は `tests/fixtures/read-only-student-service.ts` に限定する。
 同一隔離D1を実Guard / Schedule / Historyへ明示注入し、Session CSRF GETとserver-only HMAC codecを再利用する。
 canonical HTTPS origin・non-exportable署名鍵・binding不備と未対応Path / Methodは503へfail-closedする。

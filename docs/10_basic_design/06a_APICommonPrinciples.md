@@ -392,6 +392,8 @@ Security Suspensionについては、停止と全Student Session失効を同一T
 
 生徒削除については、削除Commandで利用不能化、全Student Session失効、Student Account / Auth Methodの通常Login対象外化、個人情報削除・匿名化義務を同一Transactionで確定する。独立したAdmin Account / Sessionは維持し、Student用認証識別子等は24時間以内に削除・匿名化する。
 
+Studentの認証・招待・連絡先一意性・送信先Rate Limitに用いるメールの受理・一致規則は [詳細設計Application §10.6](../20_detailed_design/01_StudentReservationApplication.md#106-magic-link悪用防止配送) を正とする。
+
 連絡先メール変更については、生徒本人・管理者のどちらが開始しても新メール所有確認を省略せず、確認完了までは旧メールを有効な連絡先として維持する。確認完了時は最新状態を再確認し、連絡先とStudent用Magic Link login addressを同期する。Google Auth Method bindingは変更しない。
 
 ### 10.1 Login / LogoutとRegistration

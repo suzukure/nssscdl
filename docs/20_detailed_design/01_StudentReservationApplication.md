@@ -373,7 +373,11 @@ stateを知るだけ、Google成功flag、ClientからPOSTされたID tokenで�
 
 ### 10.6 Magic Link・悪用防止・配送
 
-emailは単一のaddr-spec文字列とし、display name、制御文字、内部空白を拒否する。前後空白を除き、domainはWHATWG URLのhostname変換によるIDNA ASCII lowercase、local-partはそのまま保持して一致keyを作る。Provider固有のdot除去・plus除去・alias統合・local-partのcase foldingは行わない。全認証・連絡先一意性・Rate Limitの照合はこの同じ規則を使う。表示／配送先の原文と一致keyを区別し、任意email入力だけでは所有確認済みにしない。
+emailは単一のaddr-specとする。制御文字はtrim前に拒否し、前後空白を除去してから内部空白、display name、複数addressを拒否する。
+
+- local-partはASCII atextの非空atomを単一dotで連結する形式に限定する。atextはASCII英数字と `` !#$%&'*+-/=?^_`{|}~ ``。先頭・末尾・連続dot、引用符付きlocal-part、非ASCII local-partは受理しない。有効な文字と大小文字を保持し、Provider固有のdot除去・plus除去・alias統合・local-partのcase foldingは行わない。
+- domainは非空のdomain名とし、WHATWG URLのhostname変換でIDNA ASCII lowercaseにする。IPv4／IPv6 domain literalとURL固有のuserinfo・port・path・query・fragment・escapeを拒否する。URL parse成功に加え、変換結果のdomain名構文を確認し、末尾dotがあれば不正入力として拒否する。IDNA変換で末尾dotになるUnicode文字も対象とする。canonical IPv4および非canonicalな数値表記からIPv4に変換されたhostを含め、IP hostは拒否する。
+- 表示／配送先の`email`はtrim後の原文、`email_key`は保持したlocal-partと変換後domainを`@`で連結した一致keyとする。Non-Gmailも同じ規則で受理する。Student認証・Invitation・将来の連絡先変更と一意性判定・送信先Rate Limitはこの単一規則を共用する。所有確認、binding許可、配送可能性にはそれぞれ別の確認が必要となる。
 
 requestの順序はwire / pre-auth CSRF / Origin→送信元Rate Limit→Turnstile検証→送信先Rate Limit予約→Challenge保存→Commit後Mail Portである。送信元はplatformから得る信頼する接続元であり、Clientの`X-Forwarded-For`等を使用しない。Turnstile AdapterはServer secretに加え設定hostname / action `student_magic_request`への一致を検証する。Turnstile失敗・利用不能なら送らない。
 
@@ -429,11 +433,13 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
 
+#1197の共通プリミティブ試験と既存TCへの部分証拠の対応は [tests/README.md](../../tests/README.md#1197-生徒認証の共通プリミティブ部分証拠) を参照する。
+
 既存POL→BR→REQ→AC→TC、CON-001〜003 / 006、OOS-006 / 009の意味は変更しない。図の正本は`../diagrams/plantuml/c4-student-auth-components.puml`と`../diagrams/plantuml/student-auth-sequence.puml`。
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。Cookie / CSRF、招待発行・再発行・消費、Provider flow・Registration proof・Rate Limitの実行時処理は後続実装とする。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。pre-authのCookie発行・HTTP CSRF分岐、招待発行・再発行・消費、Provider flow・Registration proof・Rate Limit予約の実行時処理は後続実装とする。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 
