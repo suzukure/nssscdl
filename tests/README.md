@@ -1,5 +1,16 @@
 # Tests
 
+## #1199 生徒認証CSRF（部分証拠）
+
+Application §10.2〜3・§10.8〜9、D1 §8.2〜3・§9.1〜2に対応する非公開試験。#896のSession専用入口・評価用factory・default Worker全503は回帰対象とする。
+
+| 既存要求・試験 | 部分証拠と限界 |
+| --- | --- |
+| POL-006、BR-099、REQ-207 / 211、AC-207-002〜003 / AC-211-001〜005、TC-F-207-02〜03 / TC-F-211-02〜03 | `unit/student-preauth.test.ts` と `integration/student-auth-csrf.test.ts` はCookie識別、Session優先・非延長、CSRFのscope分離・全長比較、Originと匿名unsafeの非発行を検査する。既存Guard・#896と合わせても停止／解除・新Login全体の証明には至らない。 |
+| POL-014、REQ-914、TC-NF-914-03〜04 | 同HTTP試験と `d1/student-auth-csrf.test.ts` は固定error、失敗時のtoken非反射、期限切れ後もSet-Cookieなしを検査する。UI表示・実運用Logの照合は対象外。 |
+
+file-isolated AUTH_DBと全Production migrationで、同一GETのCookie／hash／期限、再利用・unsafe前後、並行発行・衝突、別flow・Session・予約・Guard行を照合する。境界時刻はSELECTの時刻式を置換する。暗号・SQL障害、CHECK違反後のRollback確定通知、Commit後の応答喪失・欠落は試験注入であり、結果不明でDB不変を要求しない。BR-094の悪用防止、POL-007・REQ-935 / 951の代替認証・Provider分離、後続Commandの原子性、D1 §8.6・Browser・TC全体の実証は残る。
+
 ## #1197 生徒認証の共通プリミティブ（部分証拠）
 
 `unit/student-auth-primitives.test.ts` はApplication §10.2〜3・§10.5〜6とD1 §8.2・§9.1に従い、乱数要求のbyte数と呼出の独立性、canonical形式の境界、独立固定vectorによるhash・S256・CSRFのdomain分離・Rate Limit key、暗号API障害の抽象化を検証する。Non-Gmail、ASCII atext保持、dot位置、引用符・非ASCII local-part・domain literal・URL部品の拒否、IDNA、trim、同一／別のメールkeyも固定期待値で検証する。

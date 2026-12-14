@@ -35,6 +35,7 @@ Rel(repo, db, "Primary reads and guarded batches; provider calls outside transac
 Rel(auth, send, "Committed Challenge; memory-only raw link")
 Rel(send, mail, "Send after rate checks; acceptance / unknown / failure", "HTTPS")
 Rel(mail, student, "Purpose-bound expiring link", "Email")
+Rel(http, repo, "Pre-auth Primary lookup and guarded issuance for CSRF GET (isolated #1199)")
 Rel(http, guard, "Validates Session for CSRF / logout")
 Rel(guard, db, "Shared view and predicate; server-internal Request Context", "D1 binding")
 

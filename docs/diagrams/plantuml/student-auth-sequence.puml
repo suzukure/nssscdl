@@ -11,8 +11,26 @@ participant "Magic Mail Adapter" as Mail
 database "Main D1 / Auth Transaction Port" as D1
 
 UI -> HTTP: GET /api/auth/student/csrf (same-origin)
-HTTP -> D1: Read/create fixed-expiry pre-auth
-HTTP --> UI: 200 CSRF token + Host pre-auth Cookie
+alt Session presented (including invalid or duplicate)
+  HTTP -> D1: Session Guard (lookup only for canonical token)
+  HTTP --> UI: Session CSRF or 401 (clear Session) / 403 / 503
+else No Session
+  opt Single canonical pre-auth
+    HTTP -> D1: Primary lookup with D1 time
+  end
+  alt Duplicate pre-auth
+    HTTP --> UI: 400 flow invalid
+  else Active
+    HTTP --> UI: 200 pre-auth CSRF, no Set-Cookie
+  else Missing or invalid
+    HTTP -> D1: Guarded INSERT with fixed expiry after crypto
+    HTTP --> UI: 200 new Cookie + CSRF only after confirmed Commit within expiry
+  end
+  note over UI, HTTP
+    Lookup or issuance failure (including unknown Commit):
+    503, no CSRF, no Set-Cookie even after expiry.
+  end note
+end
 alt Google
   UI -> HTTP: POST google/start + Origin / pre-auth CSRF
   HTTP -> App: Validated start

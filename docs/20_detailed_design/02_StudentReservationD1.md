@@ -630,6 +630,8 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 
 全Commandは§5と同じ`DB.withSession('first-primary').batch()`、prepared statements、共有`command_guards`のCHECK assertを使う。0件の条件付きUPDATEだけを成功としない。外部Provider呼出はbatch外で行う。Server内部のprovider検証結果は当該Requestだけで使用し、Clientから再受付しない。
 
+**Pre-auth（#1199）:** `D1StudentPreauthStore`はhashによるPrimary起点の単一SELECTでD1時刻と固定期限を読み、`created_at <= T < expires_at`を判定する。判定不能を不存在へ変換しない。発行は§5のGuardでTを採取し、hashとT、T + 1800をINSERT、直後に変更1件・同一hash／時刻・最終時点の有効性をCHECK assertし、固定期限を取得してGuardを削除する。衝突時の上書き・再試行は禁止。batch前の未実行、Rollback確定、結果不明を区別し、例外だけでRollbackを断定しない。結果不明ではCommit済みの可能性が残る。応答はApplication §10.2〜3に従う。匿名unsafeの事前検証後も各Commandのbatch内再照合を省略しない。
+
 **Google claim:** 同じbatchでTを採取し、pre-auth有効、state hash／browser／purpose一致、`created_at <= T < expires_at`、未claim／未消費／非supersededをassertする。`UPDATE student_google_flows SET claimed_at = :T WHERE id = :id AND claimed_at IS NULL AND consumed_at IS NULL AND superseded_at IS NULL`直後に`changes() = 1`をCHECK assertする。claimはGoogle呼出より先にCommitする。以後の最終batchはclaimed行と同じpre-auth、期限、非supersededを再確認し、state再利用を許さない。古いclaimed flowの応答が新start後に戻る場合も、新startが旧claimed行をsupersedeするため成立しない。
 
 **Magic request:** 送信元Rate Limit上限検査と予約を1 batchで行い、Turnstile外部検証後に送信先予約とChallenge判断を別の1 batchで行う。Accountの存在／最新連絡先／利用可否と登録mode／招待から送信可否とpurposeを決める。既存停止・削除行を見つけたらregisterへfallbackしない。送信可能な場合だけ同宛先の旧未使用Challengeをsupersedeし新hashを保存する。任意Invitationは有効行だけをhashとして保持し、無効ならNULLとする。招待が必要なのに欠損／無効なら登録Challengeを作らない。送信しない場合も公開202と予約を維持する。正常Commit後だけmemoryのtokenをMail Portへ渡す。Provider障害はこのCommitを戻さない。
