@@ -23,7 +23,7 @@ export function canonicalStudentOrigin(applicationOrigin: string | undefined): s
 }
 
 // Fixed-length comparison: all 43 characters are examined, with no mismatch exit.
-function constantTimeEqual(actual: string, expected: string): boolean {
+export function constantTimeEqual(actual: string, expected: string): boolean {
   let difference = 0;
   for (let index = 0; index < 43; index++) {
     difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
@@ -37,9 +37,7 @@ export class StudentSessionCsrf {
   // Called only after successful Session resolution, including forbidden.
   async validate(request: Request): Promise<boolean> {
     const origin = canonicalStudentOrigin(this.applicationOrigin);
-    const fetchSite = request.headers.get("sec-fetch-site");
-    if (request.headers.get("origin") !== origin ||
-        (fetchSite !== null && fetchSite !== "same-origin")) return false;
+    if (!unsafeStudentOrigin(request, origin)) return false;
     const actual = request.headers.get("x-csrf-token");
     try {
       const rawToken = studentSessionToken(request);
@@ -50,4 +48,9 @@ export class StudentSessionCsrf {
       throw new StudentAccessError("SERVICE_UNAVAILABLE");
     }
   }
+}
+
+export function unsafeStudentOrigin(request: Request, origin: string): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  return request.headers.get("origin") === origin && (site === null || site === "same-origin");
 }

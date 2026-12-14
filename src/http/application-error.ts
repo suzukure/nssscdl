@@ -1,5 +1,6 @@
 // #610 §8. Fixed public messages; never serialize an exception or its cause.
 const errors = {
+  AUTH_FLOW_INVALID: { status: 400, message: "認証を完了できませんでした。認証操作を最初からやり直してください。", retry: "none" },
   INVALID_REQUEST: { status: 400, message: "入力内容を確認してください。", retry: "none" },
   UNAUTHENTICATED: { status: 401, message: "認証が必要です。", retry: "none" },
   FORBIDDEN: { status: 403, message: "この操作は利用できません。", retry: "none" },

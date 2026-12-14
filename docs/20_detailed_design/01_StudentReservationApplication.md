@@ -328,11 +328,15 @@ Gate A〜Dの評価責務・検証層分担は [`01_TestPlan.md` §7.1](../40_te
 
 Cookie削除は同じname / Path、Domainなし、`Secure; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`で行う。Sessionが期限切れ・失効・利用不能なら401でSession Cookieを削除する。D1障害・判定不能の503では削除しない。LogoutはServer失効が確定した後だけCookieを除去して成功とする。pre-auth CookieはLogin / Registration成功、期限切れ・明示的なflow終了で除去する。callbackのstate / browser不一致だけで他の正当なflowを失効させない。停止・削除時は他BrowserのCookieを直接消せないため、Server一括失効を正本とし次Requestで除去する。
 
+**CSRF取得GET限定の例外（#1199、方式B）**：pre-authの期限切れ除去より§10.3の応答規則を優先する。期限切れ確認後も旧Cookieの削除headerは返さず、再発行成功時だけ新Cookieで置換する。遅延した失敗応答で並行GETが設定した新Cookieを消さないためである。Sessionの401での除去、Login / Registration成功・明示的flow終了時の除去は従来どおりとする。
+
 ### 10.3 CSRF・Origin・共通wire
 
 認証関連Page / API / callbackは`Cache-Control: no-store`と`Referrer-Policy: no-referrer`を返す。CORSによる他originへのcredential / CSRF公開は行わない。JSON Requestは`Content-Type: application/json`、objectの未定義field・重複key・Query parameterの重複を400で拒否する。記載したfieldは必須、`?`付きfieldだけ任意で、省略とnullを混同しない。Request bodyはUTF-8で最大8192 byteとし、超過は400。token / Cookie / code / state / nonce / verifier / email / Provider本文をアクセスLog、Audit、URL診断、エラーへ反射しない。
 
-Session-bound CSRF tokenは`base64url(SHA-256(UTF8("student-csrf-v1:" + rawSessionToken)))`（paddingなし43文字）とする。pre-auth用は独立domain `student-preauth-csrf-v1:`とraw pre-auth tokenから同様に導出する。DB保存のSession hashからは生成しない。tokenを`GET /api/auth/student/csrf`で`{"csrfToken":"…","scope":"session"}`または`scope:"preauth"`として返し、UIはmemoryだけに保持する。Sessionが提示された場合はD1 §8.3を評価し、有効ならsession用、不正／失効なら401を返す。Cookieなしの場合は有効pre-authを再利用し、なければ新規pre-authをCommitしてCookieとtokenを返す。pre-auth期限を延長しない。
+Session-bound CSRF tokenは`base64url(SHA-256(UTF8("student-csrf-v1:" + rawSessionToken)))`（paddingなし43文字）とする。pre-auth用は独立domain `student-preauth-csrf-v1:`とraw pre-auth tokenから同様に導出する。DB保存のSession hashからは生成しない。tokenを`GET /api/auth/student/csrf`で`{"csrfToken":"…","scope":"session"}`または`scope:"preauth"`として返し、UIはmemoryだけに保持する。Sessionが提示された場合はD1 §8.3を評価し、有効ならsession用、不正／失効なら401を返す。Session Cookie不提示の場合だけ有効pre-authを再利用し、なければ新規pre-authをCommitしてCookieとtokenを返す。pre-auth期限を延長しない。
+
+#1199の非公開GETは不正・重複を含むSession提示時にpre-authへfallbackしない。Session不提示時のpre-auth重複は400 `AUTH_FLOW_INVALID`、有効行の再利用は200でSet-Cookieなし、欠損・単一の形式不正・未知・期間外は新規発行とする。新規・再発行ではD1 §9.2のCommit成功を確認し、応答時に固定期限の残秒が正の場合だけ200で新Cookieとそのtoken由来のCSRFを返す。暗号処理失敗、確定Rollback、Commit結果不明、D1障害・判定不能、応答時の期限到達は§10.8の503とし、Set-Cookie（削除を含む）もCSRF tokenも返さない。旧期限の延長・復活、同一Requestでの再試行をしない。匿名unsafe入口は無効pre-authを発行し直さずflow失敗とする。
 
 CSRF取得GETは設定originと一致するOrigin、またはOrigin欠損かつ`Sec-Fetch-Site: same-origin`を要求する。cross-site、null Origin、その他の欠損は403。通常Page navigationはこのAPIの代替ではなく、Pageからsame-origin fetchで取得する。
 
@@ -433,13 +437,15 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
 
+#1199の非公開GET・匿名unsafe検証の部分証拠は [tests/README.md](../../tests/README.md#1199-生徒認証csrf部分証拠) を参照する。
+
 #1197の共通プリミティブ試験と既存TCへの部分証拠の対応は [tests/README.md](../../tests/README.md#1197-生徒認証の共通プリミティブ部分証拠) を参照する。
 
 既存POL→BR→REQ→AC→TC、CON-001〜003 / 006、OOS-006 / 009の意味は変更しない。図の正本は`../diagrams/plantuml/c4-student-auth-components.puml`と`../diagrams/plantuml/student-auth-sequence.puml`。
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。pre-authのCookie発行・HTTP CSRF分岐、招待発行・再発行・消費、Provider flow・Registration proof・Rate Limit予約の実行時処理は後続実装とする。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。招待発行・再発行・消費、Provider flow・Registration proof・Rate Limit予約の実行時処理は後続実装とする。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 
