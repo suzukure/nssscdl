@@ -5,6 +5,8 @@ Application source code will live here. Planned areas include web/UI, API, appli
 `index.ts` はApplication Workerの最小ES modules entrypointで、現在はすべてのRequestにHTTP 503を返す。
 公開業務Endpointは未接続。開発基盤の技術契約と残りのbootstrapは [config/README.md](../config/README.md) を参照する。
 
+#1201の `application/student-auth-rate.ts` と `infrastructure/d1-student-auth-rate.ts` はApplication §10.5〜6・§10.8とD1 §9.2の非公開部品。MagicとGoogleの送信元予約は個別にCommitする。送信先の `prepareMagicDestination` は準備失敗時にnullを返す。後続Commandは同じPrimary sessionで `acceptedGuard` を条件にしたSQLを合成し、batch全体とChallengeの成立を確認してから外部作用へ進む。HTTP・Providerとの接続は後続とする。
+
 #1199の `http/student-auth-csrf.ts` はApplication §10.2〜3の非公開GETと匿名unsafe検証を提供する。`application/student-preauth.ts` のPortと `infrastructure/d1-student-preauth.ts`（D1 §9.2）を隔離試験だけで合成する。#896のSession専用GET・評価用factoryはpre-authを発行しない。匿名unsafe検証結果は同一Request内の再照合用で、SessionやActorを付与しない。
 
 #1197の `application/student-auth-primitives.ts` はStudent認証専用のtoken生成・canonical検査・hash、S256 PKCE、Session／pre-auth別CSRF、メール正規化とRate Limit key導出を提供する。設計正本はApplication §10.2〜3・§10.5〜6、D1 §8.2・§9.1。既存Session Cookie parser、Guard、Session CSRFが共用する。送信元keyの入力はplatformが保証するcanonical IP文字列とし、取得はcallerの責務とする。

@@ -1,5 +1,11 @@
 # Tests
 
+## #1201 生徒認証Rate Limit（部分証拠）
+
+`unit/student-auth-rate.test.ts` は入力・設定、prepare / bind、batch拒絶・不正応答と呼出回数を検査する。`d1/student-auth-rate.test.ts` は隔離AUTH_DB（0001〜0016）で並行予約とDB読戻しを検査する。窓の等値・上限引下げと解放秒数はTのSQL式だけを固定した補助試験を使う。送信先の後続作用は試験用pre-auth行で代用し、抑止、拒否、同一batch失敗を区別する。Commit後の応答喪失・破損と、CHECK失敗後にDB不変を確認してから渡す確定Rollback通知は障害注入であり、実D1の通知仕様は未証明。
+
+BR-094 / REQ-210、AC-210-002〜005 / 007、TC-F-210-02〜06に対する部分証拠。AC-203-004 / TC-F-203-03の再要求、登録有無による公開応答と時間傾向、Provider呼出順、対象環境D1・Browserは後続検証とする。
+
 ## #1199 生徒認証CSRF（部分証拠）
 
 Application §10.2〜3・§10.8〜9、D1 §8.2〜3・§9.1〜2に対応する非公開試験。#896のSession専用入口・評価用factory・default Worker全503は回帰対象とする。
@@ -22,7 +28,7 @@ file-isolated AUTH_DBと全Production migrationで、同一GETのCookie／hash�
 | REQ-210 / AC-210-002〜003・007 / TC-F-210-02〜03・06 | 送信先の正規化と送信元・送信先key導出。Application §10.6のdomain境界（ASCII／IDNA変換後の末尾dot、canonical／非canonical IPv4 host、IPv4／IPv6 domain literal）を正規化・送信先key導出の双方で拒否することを確認 |
 | REQ-202 / 203 / 204 / 207、Application §10.9の対応TC群 | token形式・hash・PKCE／CSRF導出および既存Session解決の入力契約 |
 
-Guardのhash障害時にPrimary readへ進まず安全な503分類を返すことを `unit/d1-student-access-guard.test.ts` で確認する。既存Cookie／Guard／CSRFとPreview／Confirm、CSRF GET、default Workerの試験を回帰対象とする。既存TC全体の判定には、認証・登録・招待の実行時flow、Rate Limit予約・時間窓、Provider配送と後続の受入試験が必要となる。
+Guardのhash障害時にPrimary readへ進まず安全な503分類を返すことを `unit/d1-student-access-guard.test.ts` で確認する。既存Cookie／Guard／CSRFとPreview／Confirm、CSRF GET、default Workerの試験を回帰対象とする。既存TC全体の判定には、認証・登録・招待の実行時flow、Rate Limit予約のflow接続、Provider配送と後続の受入試験が必要となる。
 
 ## #1191 生徒pre-auth・Invitation migration（local D1部分証拠）
 
