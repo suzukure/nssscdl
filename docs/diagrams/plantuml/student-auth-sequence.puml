@@ -47,6 +47,7 @@ alt Google
   OIDC -> OIDC: Verify signature / claims / nonce; discard raw tokens
   OIDC --> App: Verified issuer / subject / email OR abstract failure
   note over App, OIDC
+    Start and callback share the google_source rate limit.
     No external call inside D1 batch.
     No automatic Google Login retry.
     Wrong state/browser does not terminate another valid flow.
