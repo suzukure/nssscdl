@@ -5,6 +5,8 @@ Application source code will live here. Planned areas include web/UI, API, appli
 `index.ts` はApplication Workerの最小ES modules entrypointで、現在はすべてのRequestにHTTP 503を返す。
 公開業務Endpointは未接続。開発基盤の技術契約と残りのbootstrapは [config/README.md](../config/README.md) を参照する。
 
+#1205の `application/student-magic-request.ts` と `infrastructure/d1-student-magic-request.ts` はApplication §10.6・D1 §9.2の非公開部品。#1199の検証済みcontextと信頼する送信元を使い、#1201の送信元予約、Turnstile Port、送信先予約とChallenge保存の単一batchを順に実行する。配送材料は正常保存確認後のServer内部専用。Turnstileは試験stubのみで、HTTP・実Provider・Mail・consumeには接続しない。
+
 #1203の `application/student-google-flow.ts` と `infrastructure/d1-student-google-flow.ts` はApplication §10.5・D1 §9.2の非公開部品。送信元予約後に開始・code claim・error終端を個別に処理する。成功材料は同一RequestのServer内部専用とし、HTTP、URL組立、Provider交換、binding、proof発行、Session発行には接続しない。
 
 #1201の `application/student-auth-rate.ts` と `infrastructure/d1-student-auth-rate.ts` はApplication §10.5〜6・§10.8とD1 §9.2の非公開部品。MagicとGoogleの送信元予約は個別にCommitする。送信先の `prepareMagicDestination` は準備失敗時にnullを返す。後続Commandは同じPrimary sessionで `acceptedGuard` を条件にしたSQLを合成し、batch全体とChallengeの成立を確認してから外部作用へ進む。HTTP・Providerとの接続は後続とする。

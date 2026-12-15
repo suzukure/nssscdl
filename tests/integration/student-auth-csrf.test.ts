@@ -1,3 +1,4 @@
+import { StudentMagicRequest } from "../../src/application/student-magic-request";
 import { expect, it, vi } from "vitest";
 import { createReadOnlyStudentService } from "../fixtures/read-only-student-service";
 import { createReservationStudentService } from "../fixtures/reservation-student-service";
@@ -191,4 +192,22 @@ it.each(["hash", "csrf"])("fails replacement %s before issue after an inactive l
     expect(digest).toHaveBeenCalledTimes(stage === "csrf" ? 3 : 2);
     expect(f.issue).not.toHaveBeenCalled();
   } finally { digest.mockRestore(); }
+});
+
+it("passes only this request's verified preauth hash to the private Magic command", async () => {
+  const f = fixture();
+  const execute = vi.fn(async () => ({ status: "suppressed" as const }));
+  const app = new StudentMagicRequest({ reserveMagicSource: async () => ({ status: "committed" }) },
+    { verify: async () => "verified" }, { execute });
+  for (const request of [post(pre, sessionCsrf), post()]) {
+    const context = await f.http.validateAnonymousUnsafe(request);
+    if ("error" in context) {
+      expect(context.error).toBe("CSRF_INVALID");
+      expect(execute).not.toHaveBeenCalled();
+      continue;
+    }
+    const body = { email: "student@example.org", turnstileToken: "stub", preauthHash: "client" };
+    await app.request({ ...context, platformIp: "192.0.2.1" }, body);
+  }
+  expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ preauthHash: hash }));
 });

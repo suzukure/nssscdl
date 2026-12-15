@@ -387,9 +387,13 @@ emailは単一のaddr-specとする。制御文字はtrim前に拒否し、前�
 
 requestの順序はwire / pre-auth CSRF / Origin→送信元Rate Limit→Turnstile検証→送信先Rate Limit予約→Challenge保存→Commit後Mail Portである。送信元はplatformから得る信頼する接続元であり、Clientの`X-Forwarded-For`等を使用しない。Turnstile AdapterはServer secretに加え設定hostname / action `student_magic_request`への一致を検証する。Turnstile失敗・利用不能なら送らない。
 
-送信先制限は`AC-210-002`の60秒1回・rolling 3600秒5回・rolling 86400秒10回（設定可能）。送信元は初期rolling 60秒20回・3600秒100回、Google start / callbackは送信元rolling 60秒30回とし、環境設定で変更可能、Account恒久lockにしない。Request予約はD1時刻Tで`T-window < accepted_at <= T`を数え、同じbatchで上限assertと新行保存を行う。メール制限keyは`SHA-256(UTF8("student-magic-destination-v1:" + email_key))`、送信元は`SHA-256(UTF8("student-auth-source-v1:" + platform正本のIP文字列))`をlowercase hexにした値とし、bucketを別列で区別して平文をRate Limit表へ保存しない。IPv6はplatformのcanonical表現を使い、表現の違いで同一送信元制限を分割しない。登録有無を調べる前に同じ予約を行い、配送抑止／失敗でも予約を返還しない。
+送信先制限は`AC-210-002`の60秒1回・rolling 3600秒5回・rolling 86400秒10回（設定可能）。送信元は初期rolling 60秒20回・3600秒100回、Google start / callbackは送信元rolling 60秒30回とし、環境設定で変更可能、Account恒久lockにしない。Request予約はD1時刻Tで`T-window < accepted_at <= T`を数え、同じbatchで上限assertと新行保存を行う。メール制限keyは`SHA-256(UTF8("student-magic-destination-v1:" + email_key))`、送信元は`SHA-256(UTF8("student-auth-source-v1:" + platform正本のIP文字列))`をlowercase hexにした値とし、bucketを別列で区別して平文をRate Limit表へ保存しない。IPv6はplatformのcanonical表現を使い、表現の違いで同一送信元制限を分割しない。登録有無にかかわらず同じ送信先予約処理を行い、配送抑止／失敗でも成立した予約を返還しない。
 
-送信先制限、未登録Invitation Only、有効でない招待、停止・削除済みAccount、配送失敗／結果不明でもrequestは同じ202 / JSONとする。送信元制限だけ429、Turnstile拒否は400、Turnstile／D1共通障害は503（Account lookupより前の共通処理）。登録有無によりstatus、header、body、配送待ち時間を変えない。Responseはメール送信を待たず、Commit後の1回のbest-effort送信をWorkerのpost-response実行へ渡す。durable Delivery RecoveryをこのFlowの前提にせず、途中終了・配送失敗は公開再要求で回復する。登録有無によるレスポンス時間傾向は実装時の比較検証対象とする。
+送信元予約の独立CommitとTurnstile検証成功を確認した後に限り、送信先予約と同じ`first-primary` sessionでD1 §9.2の計画用候補を事前に読める。候補だけで送信許可・正常抑止を決めたり予約処理を省いたりしない。Accountの存在・利用可否、登録許可、送信可否は送信先予約の`acceptedGuard`成立後に同じbatch内の最新状態で判断する。正常な上限到達時は登録有無や候補の業務上の不整合にかかわらずChallengeを作成・失効せず正常抑止する。事前読取不能・応答不正・無効pre-authによるbatch未実行は正常抑止と区別する。
+
+送信先制限、未登録Invitation Only、有効でない招待、停止・削除済みAccount、配送失敗／結果不明でもrequestは同じ202 / JSONとする。送信元制限だけ429、Turnstile拒否は400、Turnstile／D1共通障害は503（Account lookupより前の共通処理）。登録有無によりstatus、header、body、配送待ち時間を変えない。Responseはメール送信を待たず、Commit後の1回のbest-effort送信をWorkerのpost-response実行へ渡す。durable Delivery RecoveryをこのFlowの前提にせず、途中終了・配送失敗は公開再要求で回復する。事前読取を含むAccount Enumeration防止策はHTTP接続前に判断し、接続時に登録済み／未登録の公開応答とレスポンス時間傾向を比較検証する。
+
+#1205の非公開[Application / Port](../../src/application/student-magic-request.ts)は当該Requestで検証済みのpre-auth hashと信頼するplatform IPをwire入力から分離する。`reserveMagicSource`の独立Commit確認後だけTurnstile Portへ進み、`verified`のときだけ送信先Commandを実行する。送信元制限は待ち秒数を伴う`AUTH_RATE_LIMITED`、検証拒否は`AUTH_CHALLENGE_REJECTED`、利用不能・結果不明は`SERVICE_UNAVAILABLE`とする。送信元予約を返還しない。D1 §9.2で送信可能な保存を確認できた場合だけ、現在の配送先とmemory上のtokenをServer内部へ返す。正常抑止、未実行、確定Rollback、結果不明に配送材料はない。HTTP応答、実検証・配送は未接続。
 
 Challenge tokenはSessionと独立した32 byte乱数（canonical base64url 43文字）。DBはASCII tokenのSHA-256 lowercase hexだけを保存し、`purpose = student_magic_login | student_magic_register`、Student scope、正規化配送先、既存ならaccount IDと現在login address、任意Invitation hash、D1発行時刻と900秒期限をbindingする。新要求は同じ宛先・Student scopeの古い未使用Magic Challengeをpurposeに関係なくsupersedeし、Google / Invitation / メール変更purposeを失効させない。
 
@@ -438,6 +442,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
+
+#1205の[部分証拠](../../tests/README.md#1205-magic-request部分証拠)は§10.6の予約・Challenge保存と§10.7〜8の送信判断・失敗分類に限る。公開応答と時間傾向、consume・登録・Session発行は含まない。
 
 #1203のGoogle開始・単回claim・error終端と送信元予約の[部分証拠](../../tests/README.md#1203-google-flow部分証拠)は上表の§10.5、招待有効性、送信元制限と失敗境界に限る。
 
