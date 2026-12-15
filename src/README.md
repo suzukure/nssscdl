@@ -5,6 +5,8 @@ Application source code will live here. Planned areas include web/UI, API, appli
 `index.ts` はApplication Workerの最小ES modules entrypointで、現在はすべてのRequestにHTTP 503を返す。
 公開業務Endpointは未接続。開発基盤の技術契約と残りのbootstrapは [config/README.md](../config/README.md) を参照する。
 
+#1203の `application/student-google-flow.ts` と `infrastructure/d1-student-google-flow.ts` はApplication §10.5・D1 §9.2の非公開部品。送信元予約後に開始・code claim・error終端を個別に処理する。成功材料は同一RequestのServer内部専用とし、HTTP、URL組立、Provider交換、binding、proof発行、Session発行には接続しない。
+
 #1201の `application/student-auth-rate.ts` と `infrastructure/d1-student-auth-rate.ts` はApplication §10.5〜6・§10.8とD1 §9.2の非公開部品。MagicとGoogleの送信元予約は個別にCommitする。送信先の `prepareMagicDestination` は準備失敗時にnullを返す。後続Commandは同じPrimary sessionで `acceptedGuard` を条件にしたSQLを合成し、batch全体とChallengeの成立を確認してから外部作用へ進む。HTTP・Providerとの接続は後続とする。
 
 #1199の `http/student-auth-csrf.ts` はApplication §10.2〜3の非公開GETと匿名unsafe検証を提供する。`application/student-preauth.ts` のPortと `infrastructure/d1-student-preauth.ts`（D1 §9.2）を隔離試験だけで合成する。#896のSession専用GET・評価用factoryはpre-authを発行しない。匿名unsafe検証結果は同一Request内の再照合用で、SessionやActorを付与しない。

@@ -34,11 +34,18 @@ end
 alt Google
   UI -> HTTP: POST google/start + Origin / pre-auth CSRF
   HTTP -> App: Validated start
-  App -> D1: Rate check; supersede old flow/proof; store state / nonce / verifier
+  App -> D1: Commit google_source reservation
+  App -> D1: Separate batch: supersede unfinished flows, remove proof, save hashes / verifier
   App --> UI: 200 authorizationUrl with S256 PKCE
   UI -> Google: Top-level authorization navigation
-  Google -> HTTP: GET callback code + state
+  Google -> HTTP: GET callback (code or error) + state
   HTTP -> App: Validate wire and Browser Cookie
+  App -> D1: Commit google_source reservation
+  break Valid error callback
+    App -> D1: Guarded single claim and clear verifier in one batch
+    App --> HTTP: Safe failure; no exchange
+    HTTP --> UI: Fixed failure redirect
+  end
   App -> D1: Assert state / pre-auth / purpose / expiry; claim once
   D1 --> App: Claim committed (never restored)
   App -> OIDC: Claimed flow / code / saved verifier
@@ -47,7 +54,8 @@ alt Google
   OIDC -> OIDC: Verify signature / claims / nonce; discard raw tokens
   OIDC --> App: Verified issuer / subject / email OR abstract failure
   note over App, OIDC
-    Start and callback share the google_source rate limit.
+    Isolated #1203: start and both callbacks require confirmed reservation.
+    Unknown claim outcome: no exchange, no retry.
     No external call inside D1 batch.
     No automatic Google Login retry.
     Wrong state/browser does not terminate another valid flow.
