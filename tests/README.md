@@ -1,5 +1,19 @@
 # Tests
 
+## #1205 Magic request（部分証拠）
+
+`unit/student-magic-request.test.ts` は正規化、独立tokenとhash、送信元→Turnstile stub→送信先の順序・呼出回数、失敗時の材料抑止を扱う。`integration/student-auth-csrf.test.ts` は#1199で検証した当該Requestのcontextを非公開Applicationへ渡す。
+
+`d1/student-magic-request.test.ts` は隔離AUTH_DB（0001〜0016）で同宛先並行要求にD1時刻を使う。#1201の窓計数に加え、固定時刻の補助試験で各窓の上限・等値とChallengeへの作用、招待72時間、保存期限900秒を照合する。送信・正常抑止・途中失敗の前後で予約、旧行と新行、対象外行、Guardを比較する。確定RollbackはCHECK失敗と読戻し後の試験注入。Commit後の応答喪失・破損でも配送材料を返さない。実D1の通知・§8.6、platform IP、実Provider、公開202・時間傾向、consume・登録・Session発行は未証明。
+
+固定時刻の60秒窓で送信先上限に達した場合は、正常な登録済みAccount、未登録でInvitation Only、未登録でmode欠損、現在連絡先の`email`と`email_key`の不整合の4条件で送信先batchが1回実行され、正常抑止となることを確認する。送信元予約だけが増え、旧Challenge・対象外行は変わらない。
+
+| 関連する既存TC | 今回の範囲 |
+| --- | --- |
+| TC-F-201-01〜02 / 204-01・03 / 211-02 | 既存Loginと登録許可の分離、有効招待の選択・非消費、停止・削除時の抑止 |
+| TC-F-203-01〜03 / 210-01〜05 | 再要求時の両purposeの旧未使用行失効、非Gmail宛先、固定期限、送信前の制限と検証順序 |
+| TC-F-209-02 | 共通障害と結果不明の分類、自動再試行なし |
+
 ## #1203 Google flow（部分証拠）
 
 `unit/student-google-flow.test.ts` は独立乱数、canonical hashとS256、固定URI、送信元予約の結果別の後続呼出、prepare / bind、応答の欠損と矛盾、秘密の返却境界を検査する。`d1/student-google-flow.test.ts` は隔離AUTH_DB（0001〜0016）で開始と単回claimの両順、並行開始・code / error競合、旧proof除去、別Browser保持、失敗前後の保存値とGuardを照合する。期限等値は時刻式を固定する。異purpose保存拒否は#1193のDDL試験、claimのpurpose不一致はGuard条件の障害注入で扱う。CHECK失敗後にDB不変を確認して注入する確定Rollback、Commit後の応答喪失・破損は実D1の通知仕様を証明しない。

@@ -63,11 +63,39 @@ alt Google
 else Magic Link
   UI -> HTTP: POST magic/request {email, turnstileToken, invitationToken?}
   HTTP -> App: Validated Origin / pre-auth CSRF
-  App -> D1: Reserve source rate budget
-  App -> Bot: Server token / hostname / action verification
+  App -> D1: Reserve source rate budget (independent commit)
+  break Source limited or commit unconfirmed
+    App --> HTTP: Rate limited or unavailable
+  end
+  App -> Bot: Server verification (stub only in #1205)
   Bot --> App: verified / rejected / unavailable
-  App -> D1: Reserve destination budget; decide purpose; supersede and store hash
-  D1 --> App: Committed OR no-send with same accepted outcome
+  break Verification not confirmed
+    App --> HTTP: Rejected or unavailable; retain source reservation
+  end
+  App -> D1: Planning SELECT (first-primary, before batch)
+  D1 --> App: Pre-auth validity, contact student_id/email or mode, valid invitation hash if any
+  break Read failure, malformed response or invalid pre-auth
+    App --> HTTP: Destination batch not started; retain source reservation
+  end
+  App -> App: Normalize contact email (IDNA) for batch recheck
+  group Atomic destination batch (same session)
+    App -> D1: Check limit and reserve if allowed at T; recheck pre-auth
+    alt acceptedGuard at T
+      D1 -> D1: Recheck candidates and latest Account/access or registration permission
+      D1 -> D1: If sendable, supersede pending and insert hash (T + 900)
+    else Destination limit reached
+      D1 -> D1: No new reservation or Challenge changes regardless of candidate consistency
+    end
+    D1 -> D1: Final guards including pre-auth
+  end
+  D1 --> App: Rate and Challenge receipts on Commit
+  break Failure or incomplete confirmation
+    App --> HTTP: Safe failure; no delivery material or retry
+  end
+  note over App,D1
+    Isolated #1205 ends at suppression or internal delivery material.
+    HTTP and Mail are future integrations.
+  end note
   HTTP --> UI: 202 accepted (no enumeration or delivery result)
   opt Committed sendable Challenge
     App -> Mail: Post-response best-effort send; memory-only token

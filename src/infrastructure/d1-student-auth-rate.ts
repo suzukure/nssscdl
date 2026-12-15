@@ -110,7 +110,10 @@ export async function prepareMagicDestination<S>(session: Preparation<S>, email:
       guardId: part.id,
       compose(first: S, ...rest: S[]) {
         const plan = [...part.before, first, ...rest, ...part.after];
-        return { plan, outcome: (results: Result[]) => part.outcome(results, plan.length) };
+        return {
+          plan, consumerStart: part.before.length, rateReceipt: plan.length - 2,
+          outcome: (results: Result[]) => part.outcome(results, plan.length),
+        };
       },
     };
   } catch {
