@@ -375,6 +375,8 @@ Magic LinkのメールURLは設定originの`/student/login/magic#token=<opaque>`
 
 stateを知るだけ、Google成功flag、ClientからPOSTされたID tokenではこのFlowを成立させない。error callbackもvalid state / browser照合後に当該flowを終端化する。callback errorは§10.8の安全なcodeだけを持つ`303 /student/login?error=<code>`とし、code / state / Provider error本文をLocationへ付けない。
 
+#1203の非公開[Application / Port](../../src/application/student-google-flow.ts)は同一Requestで検証済みのpre-auth hash、信頼するplatform IP、Server設定の固定callback URIを使う。start、code、errorはそれぞれ§10.6の同じ `reserveGoogleSource` で独立に予約し、予約Commit確認後だけD1 §9.2の該当batchへ進む。後段の失敗で予約を戻さない。正常Commit応答を確認したstartだけがstate / nonce / S256 challengeとURIを、codeだけがflow ID / verifier / nonce hashとURIをServer内部へ返す。error終端のCommitは認証成功を意味しない。callback codeやProvider error本文はこのPortへ渡さない。
+
 ### 10.6 Magic Link・悪用防止・配送
 
 emailは単一のaddr-specとする。制御文字はtrim前に拒否し、前後空白を除去してから内部空白、display name、複数addressを拒否する。
@@ -437,6 +439,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
 
+#1203のGoogle開始・単回claim・error終端と送信元予約の[部分証拠](../../tests/README.md#1203-google-flow部分証拠)は上表の§10.5、招待有効性、送信元制限と失敗境界に限る。
+
 #1199の非公開GET・匿名unsafe検証の部分証拠は [tests/README.md](../../tests/README.md#1199-生徒認証csrf部分証拠) を参照する。
 
 #1197の共通プリミティブ試験と既存TCへの部分証拠の対応は [tests/README.md](../../tests/README.md#1197-生徒認証の共通プリミティブ部分証拠) を参照する。
@@ -445,7 +449,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費、Provider flowへの合成とRegistration proofは後続実装とする。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費、#1203の後のProvider交換・binding・Registration proof発行は後続実装とする。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 

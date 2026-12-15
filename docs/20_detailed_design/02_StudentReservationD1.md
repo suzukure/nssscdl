@@ -634,7 +634,11 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 
 **Rate Limit（#1201）:** [D1 Adapter](../../src/infrastructure/d1-student-auth-rate.ts)は§5のGuardにTを採取する。Application §10.6の各窓で同一bucket・keyの新しい順に上限件目があれば、その行が窓を出るまでの秒数を求める。最大待ち秒数（該当なしは0）を`expected_read_set`に保持し、0の場合だけGuardと同じ新規ID・Tで1件INSERTする。既存ID衝突、直後の変更件数・保存内容の不一致、後続SQL後の判定再計算（今回のIDを除く）・最終行の不一致はCHECK違反とする。判定行を取得してGuardを除去し、正常batch応答を確認できた場合だけ予約成立と上限到達を区別する。未実行・確定Rollback・結果不明の区別はpre-authと同様とし、自動再試行しない。
 
+**Google start（#1203）:** [D1 Adapter](../../src/infrastructure/d1-student-google-flow.ts)はbatch内のTでpre-authを再確認する。同Browserの未消費・非superseded行（期限切れ、claimedを含む）のID順の保存値、旧proofのsource・作成時刻・期限、Tで有効な任意Invitationのhash（該当なしはNULL）をGuardに捕捉する。対象行をsupersedeしてverifierをNULLにし、同Browserの旧proofを削除し、固定600秒の新行をINSERTする。各変更件数と結果をassertし、最終Guardで対象集合・新行の保存値、proof不在、Tの招待選択と採用した招待・pre-auth・新行の最新時刻での有効性を確認する。旧proofは期限に関わらず破棄し、登録可否の根拠にしない。登録modeの判断や招待消費は行わない。
+
 **Google claim:** 同じbatchでTを採取し、pre-auth有効、state hash／browser／purpose一致、`created_at <= T < expires_at`、未claim／未消費／非supersededをassertする。`UPDATE student_google_flows SET claimed_at = :T WHERE id = :id AND claimed_at IS NULL AND consumed_at IS NULL AND superseded_at IS NULL`直後に`changes() = 1`をCHECK assertする。claimはGoogle呼出より先にCommitする。以後の最終batchはclaimed行と同じpre-auth、期限、非supersededを再確認し、state再利用を許さない。古いclaimed flowの応答が新start後に戻る場合も、新startが旧claimed行をsupersedeするため成立しない。
+
+#1203ではcode / errorとも事前Primary読取の候補と同じID、state、Browser、固定URI、nonce hash、verifier、招待hash、作成時刻と期限を初期Guardで照合する。errorは同じclaim UPDATEでverifierをNULLにし、`consumed_at`はNULLのまま終端とする。最終Guardは保存値、claim時刻、pre-authとflowの最新時刻での有効性を確認する。各操作でGuard IDとassert結果を取得しGuardを削除する。全statementの正常応答と当該Guardの結果が揃った場合だけCommitを確認できる。確定Rollbackは末尾のPrimary再照合規則に従う。例外単独や不完全応答は結果不明とし、交換材料を返さず再実行しない。
 
 **Magic request:** 送信元Rate Limit上限検査と予約を1 batchで行い、Turnstile外部検証後に送信先予約とChallenge判断を別の1 batchで行う。Accountの存在／最新連絡先／利用可否と登録mode／招待から送信可否とpurposeを決める。既存停止・削除行を見つけたらregisterへfallbackしない。送信可能な場合だけ同宛先の旧未使用Challengeをsupersedeし新hashを保存する。任意Invitationは有効行だけをhashとして保持し、無効ならNULLとする。招待が必要なのに欠損／無効なら登録Challengeを作らない。送信しない場合も公開202と予約を維持する。正常Commit後だけmemoryのtokenをMail Portへ渡す。Provider障害はこのCommitを戻さない。
 
@@ -660,6 +664,7 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 #1173の`0013`は初期mode行を作らず、既存認証・予約行を変えない。連絡先・binding・modeのDDL制約と既存Integrityのlocal D1部分検証のみを[tests/README.md](../../tests/README.md)に記録し、明示的なmode provisioning・Provider flow実装・有効化とは区別する。
 #1191の`0014`はpre-auth / Invitationを空で追加する。local D1の検証は§9.1の固定期限差分・pending index・既存schema / row / View / Integrity保持を対象とする。実行時期限、再発行と消費の原子性は後続flowの検証対象とする。
 #1193の`0015`はGoogle flow / Magic Link Challengeを空で追加する。[local D1試験](../../tests/README.md)は§9.1のhash・FK・固定期限差分・pending indexと既存schema / row / View / Integrityの保持を照合する。claim・consume・supersedeの条件付き更新および原子性は§9.2の後続検証に含める。
-#1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。proofの発行・消費、実際のChallenge判断やGoogle flowとの合成は後続検証とする。
+#1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。proofの発行・消費、実際のChallenge判断は後続検証とする。
+#1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。外部交換後の消費・verifier消去、実D1のRollback通知と§8.6の検証は残る。
 
 検証はApplication §10.9の既存AC / TCへ対応付ける。追加確認はclaim replay／old claimed callback、Magic同宛先並行再要求とconsume、登録mode／招待再発行race、同identity／同email並行登録、メール変更後旧Challenge、停止・削除／Loginの両Commit順、最終期限到達と全Rollbackである。local SQLiteのDDL／fixture検証はこの契約の局所検証であり、実D1／Provider／Browser試験の証明にはしない。

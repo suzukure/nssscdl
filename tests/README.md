@@ -1,5 +1,11 @@
 # Tests
 
+## #1203 Google flow（部分証拠）
+
+`unit/student-google-flow.test.ts` は独立乱数、canonical hashとS256、固定URI、送信元予約の結果別の後続呼出、prepare / bind、応答の欠損と矛盾、秘密の返却境界を検査する。`d1/student-google-flow.test.ts` は隔離AUTH_DB（0001〜0016）で開始と単回claimの両順、並行開始・code / error競合、旧proof除去、別Browser保持、失敗前後の保存値とGuardを照合する。期限等値は時刻式を固定する。異purpose保存拒否は#1193のDDL試験、claimのpurpose不一致はGuard条件の障害注入で扱う。CHECK失敗後にDB不変を確認して注入する確定Rollback、Commit後の応答喪失・破損は実D1の通知仕様を証明しない。
+
+Application §10.9のBR-090 / 096 / 097 / 121、REQ-202 / 204 / 205 / 209 / 210、AC-202-001〜002 / 204-001〜003 / 205-001〜002 / 210-003・007、TC-F-202-01〜02 / 204-01〜03 / 205-01〜02 / 210-03・06に関連する前段の部分証拠。REQ-912 / 914 / 934 / 935 / 940 / 951については自動再試行なし、秘密の最小化、障害分類とPort境界に限る。platform IPの実表現、HTTP / Browser、Provider、identity / binding、権限、削除、TC全体と有効化Gateは未検証。
+
 ## #1201 生徒認証Rate Limit（部分証拠）
 
 `unit/student-auth-rate.test.ts` は入力・設定、prepare / bind、batch拒絶・不正応答と呼出回数を検査する。`d1/student-auth-rate.test.ts` は隔離AUTH_DB（0001〜0016）で並行予約とDB読戻しを検査する。窓の等値・上限引下げと解放秒数はTのSQL式だけを固定した補助試験を使う。送信先の後続作用は試験用pre-auth行で代用し、抑止、拒否、同一batch失敗を区別する。Commit後の応答喪失・破損と、CHECK失敗後にDB不変を確認してから渡す確定Rollback通知は障害注入であり、実D1の通知仕様は未証明。
