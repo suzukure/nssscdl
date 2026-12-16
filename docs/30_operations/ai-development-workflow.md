@@ -668,7 +668,7 @@ Message Batches APIは非同期処理であり、即時のreview verdictを必�
 
 ### #1208 通常Ready reviewの一回限定観測
 
-導入PR #1209 は `Closes #1208` を維持し、mainへのmergeで実装Issue #1208 をCloseする。再Openは不要。観測用の後継 #1210 は、別途本人が承認した自然runの観測または打切りと結果記録までOpenに保つ。親 #995 には実装完了、未証明事項、導入PRの通常レビュー費用と #1210 の責務を記録する。
+実装Issue #1208 の導入PRは `Closes #1208` を維持し、mainへのmergeで実装Issue #1208 をCloseする。再Openは不要。観測用の後継 #1210 は、別途本人が承認した自然runの観測または打切りと結果記録までOpenに保つ。親 #995 には実装完了、未証明事項、導入PRの通常レビュー費用と #1210 の責務を記録する。
 
 導入後の自然な `human/issue-N-*` PRのうち、closing Issueが #1208・#1210 以外のものに限り、最終HEADのDraft検証後に本人が別途実施を判断する。通常Claude Review（`suzukure/nssscdl`、`.github/workflows/claude-review.yml`、ID 346485833）の最新番号を確認し、次の単一run_number、attempt 1、PR番号、current mainとHEADの完全SHAを固定する。承認の形式はtrusted baseの `.github/scripts/observe-review-once.py` の `authorize` を正本とし、本人がOpenの #1210 に単独完全一致コメントを1件だけrun生成前に投稿する。承認前に #1210 で事前記録を完了し、現存するtest merge SHAとworkflow pathによるGraphQLの `object(expression:)` を既存の本人認証で1回だけ読み取り確認する。本人認証での結果はReviewer Appでの取得や実行時のSHA・refを保証しない。実装承認だけでは実行しない。別event、Draft、skip等が番号を消費しても打切りとし、再Ready、再予約、承認の再発行、poll、retry、診断用の追加起動を行わない。
 
