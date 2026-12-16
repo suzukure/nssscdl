@@ -666,6 +666,21 @@ Claude Codeの標準5分prompt cacheを使用し、Issue #61の高リスク2実�
 
 Message Batches APIは非同期処理であり、即時のreview verdictを必要とする同期PR gateへ導入しない。夜間処理など遅延を許容でき、複数の独立したreviewをまとめられる用途が生じた場合は別Issueで再検討する。
 
+### #1208 通常Ready reviewの一回限定観測
+
+実装Issue #1208 の導入PRは `Closes #1208` を維持し、mainへのmergeで実装Issue #1208 をCloseする。再Openは不要。観測用の後継 #1210 は、別途本人が承認した自然runの観測または打切りと結果記録までOpenに保つ。親 #995 には実装完了、未証明事項、導入PRの通常レビュー費用と #1210 の責務を記録する。
+
+導入後の自然な `human/issue-N-*` PRのうち、closing Issueが #1208・#1210 以外のものに限り、最終HEADのDraft検証後に本人が別途実施を判断する。通常Claude Review（`suzukure/nssscdl`、`.github/workflows/claude-review.yml`、ID 346485833）の最新番号を確認し、次の単一run_number、attempt 1、PR番号、current mainとHEADの完全SHAを固定する。承認の形式はtrusted baseの `.github/scripts/observe-review-once.py` の `authorize` を正本とし、本人がOpenの #1210 に単独完全一致コメントを1件だけrun生成前に投稿する。承認前に #1210 で事前記録を完了し、現存するtest merge SHAとworkflow pathによるGraphQLの `object(expression:)` を既存の本人認証で1回だけ読み取り確認する。本人認証での結果はReviewer Appでの取得や実行時のSHA・refを保証しない。実装承認だけでは実行しない。別event、Draft、skip等が番号を消費しても打切りとし、再Ready、再予約、承認の再発行、poll、retry、診断用の追加起動を行わない。
+
+- 通常entry通過後、本人のReady操作・human・standardに絞る。Action直前と投稿・停止・通知手続後に、同じbaseのregular blobを再取得して実行する。baseがHEADの祖先で、保護対象や `.ai-context` に変更がなく、実行workflowのblob、Action pin、現在のrun・本人・PR・main・単一の同一repo closing Issueと停止条件が一致する場合だけ進む。旧base・導入PR・D2・auto-rereviewは対象外。
+- 既存Reviewer Appで各回runのGETとGraphQL読取を各最大1回行う。runのpathはworkflowの固定pathと完全一致を要求する。RESTの `pull_requests` は空配列（run 49495107367の確認例）またはPR番号・head SHA・base SHAが一致する単一要素の配列だけを許容する。空でも固定event、現在のPR・repo・HEAD・base・branch、run identity、本人承認、停止条件、trusted workflowの独立照合は省略しない。応答各1 MiB、コメント全件100件以内。本人UserのID・login・OWNER、未編集・未最小化、競合なしを確認する。前後とも #1210 のOpenを要求する。事前設計のインラインのプレースホルダー例を除き、他の観測指示や承認以降の追加コメント・既存コメントの編集があれば拒否する。node IDを含む一覧全体を前後で固定する。本人による履歴削除や最終照合以後の変更を原子的に防ぐ保証はない。
+- credentialを継承しない別processで、builderのraw diff節を確認し、closing・follow-upを含むreview.md全体とCLAUDE.base.mdのファイル識別情報・SHA256を前後照合する。Action前に存在せず出力pathと一致する `RUNNER_TEMP/claude-execution-output.json` だけを読む。所有者・通常ファイル・単一link・非symlinkを要求し、解析前後も照合する。原文の複製やartifactを作らず、照合値はmaskしたjob内step出力だけに保持する。同一UIDの悪意ある操作への独立sandboxではない。
+- #1208の合成試験規模を観測専用上限とし、原文合計4 MiB（各10万改行以内）、JSON 32 MiB・深さ48・各配列/辞書65536要素・4096イベント、各process仮想メモリ512 MiB・CPU 7秒、解析5秒、各phase全体9秒＋強制終了まで1秒とする。15分のjobに対し、初回run作成を起点に700秒以内、API時刻差5秒以内とし、事前固定したmonotonic期限でも末尾を制限する。10秒と時刻差を引いて180秒以上の余裕を見込む。runner遅延、後続Actionの所要時間、cleanup完了は保証できない。既存raw上限400000 bytes、standard予算USD 1.70は維持する。
+- 未承認・時間不足・照合不能なら非到達または `UNKNOWN`。Step Summaryには固定分類と件数のみを残す。assistant/userは親toolなし、同一sessionのresultは末尾に1件だけとし、親IDを要求しない。未返却tool、success以外、is_errorがfalse以外、permission_denialsが空配列以外、deferred_tool_useあり、queued_turn_count指定時に整数0以外は異常に数える。
+- Read呼出しのうち対象外を `other_reads`、Bash・Glob・Grepの呼出しを別に `alternate` と数える。session・turn・ID・pathが対応する必須証拠Readについて、text sidecarの有効な範囲で `file.truncatedByTokenCap` のtrue（`cap`）と欠落（`cap_missing`）を区別し、非booleanは異常とする。改行込みの固定原文とsidecarの一致を `side_match`、さらにmodel-facing tool_result文字列も逐語一致した件数を `literal` とし、後者の行の和集合だけをmatchedに数える。文字列比較の不一致（`mismatch`）と配列等の未対応形式（`unsupported`）を区別し、推測で整形しない。sidecarのみ、file_unchanged、offset/limit、cap flagから補完しない。Code initの版一致も参考値である。SDK 0.3.284の実行版・serialization・履歴保持が未証明のため全行一致でも `UNKNOWN` とする。エラー、中断、拒否、deferred、supersedes、replay、reset、compaction、欠落、未知形式、Bash等の別経路を含め、未読・API受領・理解を断定しない。
+- 観測結果はverdict、pause、mergeに渡さない。明示未精査のAPPROVEDは引き続き人間が受理しない。観測または打切り後は人間が #1210 にrun・版・結果・限界・負荷・費用を記録する。不成立や `UNKNOWN` でも過去承認を再利用しない。
+- #1210 のClose後も候補選択のread-only API呼出しは残り得る。本人が親 #995 で採否と退役・置換の担当、順序を判断し、結果と判断を #995 と #1210 に記録してから #1210 をCloseする。採用時は最初の本番gate変更で観測器と選択処理を置換・撤去する。不採用または採否保留で残す必要がなければ撤去を先行する。実装は別Issue・別レビューで扱う。
+
 ### Claude review失敗の分類と再実行
 
 Claude Reviewの`review` jobは異常stallに対するwall-clock hard boundaryとして15分でtimeoutさせる。15分はreview品質の目標時間ではない。job timeoutまたはsuccess以外の終了では構造化verdictが成立したと扱わず、`needs.review.result == 'success'`を満たさないためmerge jobへ進まない。timeout後の自動retryは行わず、人間が失敗runを調査して再実行を判断する。

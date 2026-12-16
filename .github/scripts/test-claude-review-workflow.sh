@@ -1639,8 +1639,8 @@ if grep -Eq 'claude-(sonnet|opus)-[0-9]' "$workflow"; then
   echo 'Claude review model IDs must be selected through repository variables.' >&2
   exit 1
 fi
-if [ "$(grep -Fc 'continue-on-error: true' "$workflow")" -ne 2 ]; then
-  echo 'Expected one fail-closed Claude execution and one non-fatal usage step.' >&2
+if [ "$(grep -Fc 'continue-on-error: true' "$workflow")" -ne 4 ]; then
+  echo 'Expected one fail-closed Claude execution and only usage and two observer steps besides it.' >&2
   exit 1
 fi
 grep -Fq 'types: [opened, reopened, ready_for_review, unlabeled]' "$workflow"
@@ -1980,4 +1980,313 @@ for change in (
 print("Retirement authorization offline snapshots passed.")
 PY
 
+# #1208. All API responses are in-memory. Exercise the real credential-free child.
+python3 -B - "$repo_root" "$test_dir" <<'PY'
+import contextlib
+import copy
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import resource
+import subprocess
+import sys
+import time
+import yaml
+
+root, work = map(Path, sys.argv[1:])
+path = root / ".github/scripts/observe-review-once.py"
+source = path.read_bytes()
+spec = importlib.util.spec_from_file_location("observer", path)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+workflow = (root / m.WORKFLOW).read_text()
+jobs = yaml.safe_load(workflow)["jobs"]
+steps = jobs["review"]["steps"]
+pre, post = [step for step in steps if "PHASE" in step.get("env", {})]
+assert steps[steps.index(pre)+1]["id"] == "claude-attempt-1"
+assert steps[-1] == post and "Notify human" in steps[-2]["name"]
+assert pre["run"] == post["run"] and all(s["continue-on-error"] for s in (pre, post))
+assert [s["name"] for s in steps if s.get("continue-on-error")] == [
+    pre["name"], "Run Claude review", "Record Claude review usage", post["name"]]
+assert workflow.count("steps.observation.") == 3
+for term in ("review-entry.outputs.continue == 'true'", "mode == 'human'", "risk == 'standard'",
+             "ready_for_review", "github.run_attempt == '1'", "github.event.sender.id"):
+    assert term in pre["if"]
+assert "steps.observation.outputs.fixed != ''" in post["if"]
+assert "timeout -k 1 9" in pre["run"] and "--as=536870912" in pre["run"]
+assert "GIT_NO_LAZY_FETCH" in pre["run"] and "100644 blob" in pre["run"]
+assert "observation" not in str(jobs["merge"]) + str(jobs["review"]["outputs"])
+
+def denied(fn, *args):
+    try:
+        fn(*args)
+    except (KeyError, ValueError, TypeError, OSError, subprocess.CalledProcessError):
+        return
+    raise AssertionError("unexpected admission")
+
+work = work.resolve() / "observer"
+work.mkdir()
+os.chdir(work)
+base, head, sha = ("a"*40, "b"*40, "c"*40)
+branch = "human/issue-36-local"
+actor = dict(login="suzukure", id=11, type="User")
+owner = dict(login="suzukure", id="U1", __typename="User")
+repo = dict(full_name=m.REPO)
+relation = dict(number=37, head=dict(sha=head), base=dict(sha=base))
+run = dict(id=88, run_number=90, run_attempt=1, workflow_id=346485833, path=m.WORKFLOW,
+           name="Claude Review", head_branch=branch, event="pull_request", status="in_progress",
+           head_sha=head, repository=repo, head_repository=repo, actor=actor, triggering_actor=actor,
+           pull_requests=[relation], created_at="2026-12-16T00:01:00Z", run_started_at="2026-12-16T00:01:01Z")
+command = f"/ai observe review-once workflow:346485833 number:90 attempt:1 pr:37 base:{base} head:{head}"
+comment = dict(id="IC1", author=owner, body=command, authorAssociation="OWNER", isMinimized=False,
+               lastEditedAt=None, createdAt="2026-12-16T00:00:00Z", updatedAt="2026-12-16T00:00:00Z")
+def page(*nodes):
+    return dict(nodes=list(nodes), pageInfo=dict(hasNextPage=False), totalCount=len(nodes))
+issue = dict(number=1210, state="OPEN", comments=page(comment))
+linked = dict(number=36, state="OPEN", labels=page(), repository=dict(nameWithOwner=m.REPO))
+pr = dict(number=37, state="OPEN", isDraft=False, author=owner, headRefName=branch,
+          headRepository=dict(nameWithOwner=m.REPO), headRefOid=head, baseRefName="main",
+          baseRefOid=base, labels=page(), closingIssuesReferences=page(linked))
+graph = dict(nameWithOwner=m.REPO, owner=owner, object=dict(__typename="Blob", oid="oid"),
+             ref=dict(target=dict(oid=base)), issue=issue, pullRequest=pr)
+m.time.time = lambda: m.instant(run["created_at"]) + 10
+m.ENV = dict(GH_TOKEN="secret_canary", PR="37", BASE=base, HEAD_SHA=head, RUNNER_TEMP=str(work), PHASE="before",
+             GITHUB_RUN_ID="88", GITHUB_RUN_NUMBER="90", GITHUB_RUN_ATTEMPT="1",
+             GITHUB_REPOSITORY=m.REPO, GITHUB_EVENT_NAME="pull_request", GITHUB_ACTOR="suzukure",
+             GITHUB_TRIGGERING_ACTOR="suzukure", GITHUB_ACTOR_ID="11", GITHUB_WORKFLOW_SHA=sha,
+             GITHUB_SHA=sha, GITHUB_WORKFLOW_REF=f"{m.REPO}/{m.WORKFLOW}@refs/pull/37/merge")
+os.environ.update(GH_TOKEN="secret_canary", ANTHROPIC_API_KEY="secret_canary")
+def api(url, payload=None):
+    if url == "/graphql":
+        assert payload["query"].count("issue(number:") == 1 and "issue(number:1210)" in payload["query"]
+        assert payload["variables"] == dict(pr=37, workflow=sha+":"+m.WORKFLOW)
+        return dict(data=dict(repository=graph))
+    assert url == f"/repos/{m.REPO}/actions/runs/88"
+    return run
+m.api = api
+def auth():
+    return m.authorize(base, head, "oid")
+auth()
+del run["pull_requests"]
+denied(auth)
+for bad in (None, {}, "", [relation, relation], [None], [dict(relation, number=38)],
+            [dict(relation, number=37.0)], [dict(relation, head=dict(sha=base))],
+            [dict(relation, base=dict(sha=head))]):
+    run["pull_requests"] = bad
+    denied(auth)
+run["pull_requests"] = []
+auth()
+# Keep branch and closing Issue consistent to isolate the two exclusions.
+for number in (1208, 1210):
+    linked["number"] = number
+    run["head_branch"] = pr["headRefName"] = f"human/issue-{number}-local"
+    denied(auth)
+linked["number"] = 36
+run["head_branch"] = pr["headRefName"] = branch
+example = ("本人が単独完全一致の承認を1件だけ投稿する案（例 /ai observe review-once "
+           "workflow:346485833 number:<N> attempt:1 pr:<P> base:<B> head:<H>）。")
+prior = dict(comment,id="IC0",body=example,updatedAt="2026-12-15T00:00:00Z",
+             createdAt="2026-12-15T00:00:00Z")
+issue["comments"] = page(prior,comment)
+auth()
+prior["updatedAt"] = run["created_at"]
+denied(auth)
+prior["updatedAt"] = prior["createdAt"]
+prior["body"] += " " + command.replace("90","91")
+denied(auth)
+issue["comments"] = page(comment)
+for obj, key, bad in (
+    (run,"workflow_id",1), (run,"path","auto"), (run,"run_number",91), (run,"run_attempt",True),
+    (run,"event","push"), (run,"head_branch","ai/issue-36"), (run,"head_sha",base),
+    (actor,"login","other"), (run,"path",m.WORKFLOW+"@main"), (run,"id",89),
+    (run,"repository",dict(full_name="other")), (pr,"headRefName",branch+"x"),
+    (pr,"number",38), (pr,"headRefOid",base), (pr,"baseRefOid",head), (pr,"isDraft",True),
+    (linked,"labels",page(dict(name="human-review-required"))), (graph["object"],"oid","other"),
+    (issue,"number",1208), (issue,"number",1211), (issue,"state","CLOSED"),
+    (issue,"comments",page()), (comment,"body",command+" "),
+    (comment,"author",dict(owner,id="other")), (comment,"lastEditedAt","edited"),
+    (comment,"isMinimized",True), (comment,"createdAt",run["created_at"]),
+    (issue["comments"]["pageInfo"],"hasNextPage",True), (m.ENV,"GITHUB_RUN_ATTEMPT","2"),
+    (m.ENV,"GITHUB_EVENT_NAME","workflow_run"), (m.ENV,"GITHUB_ACTOR_ID","12"),
+):
+    original = obj[key]
+    obj[key] = bad
+    denied(auth)
+    obj[key] = original
+for body in (command, command.replace("90","91"), "withdraw"):
+    issue["comments"] = page(comment,dict(comment,id="IC2",body=body,updatedAt=run["created_at"]))
+    denied(auth)
+issue["comments"] = page(comment)
+m.time.time = lambda: m.instant(run["created_at"]) + 701
+denied(auth)
+m.time.time = lambda: m.instant(run["created_at"]) + 10
+# Missing/old base cannot fall back to a head helper.
+os.environ.update(BASE=base, PHASE="before", GITHUB_OUTPUT=str(work/"out"))
+path_in_head = work / path.relative_to(root)
+path_in_head.parent.mkdir(parents=True)
+path_in_head.write_text("open('unexpected','w').close()")
+result = subprocess.run(["bash","-ec",pre["run"]],capture_output=True)
+assert result.returncode == 0 and not result.stdout and not (work/"unexpected").exists()
+assert not (work/"out").exists()
+
+review, rules = map(Path, m.SOURCES)
+review.parent.mkdir()
+text = "".join("## "+title+"\n" for title in ["Pull request metadata","Pull request body",
+    "Changed files","Existing conversation","Linked Issue snapshots","Follow-up Issue snapshots",
+    "Pull request diff"]) + "\n--- BEGIN DIFF DATA ---\nDATA| diff --git a/x b/x\n--- END DIFF DATA ---\n"
+review.write_text(text.replace("--- BEGIN", "Diff evidence: D2\n--- BEGIN"))
+denied(m.snapshot)
+review.write_text(text)
+rules.write_text("secret_canary\nline2\n")
+files, identity = m.snapshot()
+transcript = work/"claude-execution-output.json"
+def git(*args):
+    if args[0] == "diff":
+        assert "--no-ext-diff" in args and ".ai-context" in args and ".github" in args
+        assert args[5:7] == (base,head)
+        return b""
+    return {"rev-parse":head.encode(), "merge-base":base.encode(),
+            "ls-tree":b"100644 blob oid\t.github/workflows/claude-review.yml\n",
+            "cat-file":workflow.encode()}[args[0]]
+m.git = git
+assert m.local(base,head) == "oid"
+def changed(*args):
+    if args[0] == "diff":
+        raise subprocess.CalledProcessError(1,args)
+    return git(*args)
+m.git = changed
+denied(m.local,base,head)
+m.git = git
+def execute():
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        m.main(source)
+    return output.getvalue().strip()
+fixed = execute().split("=")[1]
+m.ENV.update(PHASE="after", FIXED=fixed, EXECUTION_FILE=str(transcript))
+denied(execute)
+def event(kind, **fields):
+    if kind in ("assistant", "user"):
+        fields["parent_tool_use_id"] = None
+    return dict(type=kind,session_id="s",**fields)
+init = event("system",subtype="init",claude_code_version="2.1.284")
+end = event("result",subtype="success",is_error=False,permission_denials=[])
+def pair(key, name, start, count):
+    lines = files[name]
+    content = "".join(lines[start-1:start-1+count])
+    use = dict(type="tool_use",id=key,name="Read",input=dict(file_path=name))
+    block = dict(type="tool_result",tool_use_id=key,content=content)
+    side = dict(type="text",file=dict(filePath=name,startLine=start,numLines=count,
+                                      totalLines=len(lines),content=content))
+    return (event("assistant",uuid=key,message=dict(id="turn",role="assistant",content=[use])),
+            event("user",message=dict(role="user",content=[block]),tool_use_result=side))
+a,b = pair("1",str(rules),1,1)
+c,d = pair("2",str(rules),2,1)
+e,f = pair("3",str(review),1,len(text.splitlines()))
+g,h = pair("4",str(rules),1,1)
+events = [init,a,c,e,g,d,b,f,h,end]
+transcript.write_text(json.dumps(events))
+result = execute()
+assert result.startswith("UNKNOWN sdk=unverified") and "secret_canary" not in result
+assert "base_matched=2" in result and "review_matched=11" in result and "literal=4" in result
+assert "unknown=0" in result.split()
+def check(sequence, **expected):
+    summary = m.measure([init, *sequence], files)
+    assert summary.startswith("UNKNOWN sdk=unverified ") and "secret_canary" not in summary
+    for key, value in expected.items():
+        assert f"{key}={value}" in summary.split(), (key, summary)
+
+check([a,b,end], base_matched=1, unknown=0, cap=0, cap_missing=1, side_match=1, literal=1)
+for sequence in ([a,b], [a,b,end,end], [end,a,b], [a,end], [a,b,dict(end,session_id="other")],
+                 [a,b,dict(end,is_error=True)], [a,b,dict(end,subtype="error_during_execution")],
+                 [a,b,event("result",subtype="success",is_error=False)],
+                 [a,b,dict(end,permission_denials=[{}])], [a,b,dict(end,permission_denials=None)],
+                 [a,b,dict(end,permission_denials={})], [a,b,dict(end,deferred_tool_use={})],
+                 [a,b,dict(end,queued_turn_count=1)], [a,b,dict(end,queued_turn_count=False)]):
+    check(sequence, unknown=1)
+check([a,b,dict(end,queued_turn_count=0)], unknown=0)
+for msg in (a,b):
+    missing = msg.copy()
+    del missing["parent_tool_use_id"]
+    check([missing,b,end] if msg is a else [a,missing,end], base_matched=0)
+for flag in (True, False, None, 1, "true"):
+    flagged = copy.deepcopy(b)
+    flagged["tool_use_result"]["file"]["truncatedByTokenCap"] = flag
+    check([a,flagged,end], cap=int(flag is True), cap_missing=0, unknown=int(type(flag) is not bool),
+          literal=int(type(flag) is bool))
+flagged["tool_use_result"]["file"]["truncatedByTokenCap"] = True
+check([a,dict(b,tool_use_result=dict(b["tool_use_result"],truncatedByTokenCap=True)),end], cap=0)
+check([c,flagged,end], cap=0, sidecars=0, literal=0, unknown=1)
+other = copy.deepcopy(a)
+other["message"]["content"][0]["input"]["file_path"] = "secret_canary"
+outside = copy.deepcopy(flagged)
+outside["tool_use_result"]["file"]["filePath"] = "secret_canary"
+check([other,outside,end], reads=1, other_reads=1, cap=0, sidecars=0, literal=0)
+check([a,outside,end], cap=0, sidecars=0, unknown=1)
+shell = copy.deepcopy(a)
+shell["message"]["content"][0].update(name="Bash",input=dict(command="secret_canary"))
+check([shell,flagged,end], alternate=1, reads=0, cap=0, literal=0)
+for content in ("1: secret_canary", [dict(type="text",text="secret_canary")], None):
+    formatted = copy.deepcopy(flagged)
+    formatted["message"]["content"][0]["content"] = content
+    check([a,formatted,end], cap=1, side_match=1, literal=0, base_matched=0,
+          mismatch=int(type(content) is str), unsupported=int(type(content) is not str))
+wrong = copy.deepcopy(b)
+wrong["tool_use_result"]["file"]["content"] = "wrong"
+check([a,wrong,end], side_match=0, mismatch=1, literal=0, base_matched=0)
+check([a,dict(b,tool_use_result=None),end], unsupported=1, literal=0)
+check([a,dict(b,tool_use_result=dict(type="file_unchanged")),end], unchanged=1, literal=0)
+assert "base_matched=1" in m.measure([init,a,b,end],files)
+for bad in (dict(b,session_id="other"), dict(b,tool_use_result=dict(type="file_unchanged")),
+            dict(b,message=dict(role="user",content=[])), dict(b,replay=True),
+            dict(b,source_tool_use_assistant_uuid="other"),event("compaction")):
+    assert "base_matched=0" in m.measure([init,a,bad,end],files)
+for change in (dict(content="wrong"),dict(is_error=True),dict(tool_use_id="other")):
+    bad = copy.deepcopy(b)
+    bad["message"]["content"][0].update(change)
+    assert "base_matched=0" in m.measure([init,a,bad,end],files)
+for raw in (b'{"x":1,"x":2}',b'NaN',b'1e999',b'[] []',b'\xff',b'['*50+b']'*50):
+    denied(m.decode,raw)
+m.ENV["EXECUTION_FILE"] = str(work/"other")
+denied(execute)
+m.ENV["EXECUTION_FILE"] = str(transcript)
+m.ENV["FIXED"] = "0." + fixed.split(".",1)[1]
+denied(execute)
+m.ENV["FIXED"] = fixed
+issue["state"] = "CLOSED"
+denied(execute)
+issue["state"] = "OPEN"
+comment["id"]="IC3"
+denied(execute)
+comment["id"]="IC1"
+rules.write_text("changed")
+denied(execute)
+rules.unlink()
+rules.symlink_to(review.name)
+denied(m.snapshot)
+rules.unlink()
+os.link(review,rules)
+denied(m.snapshot)
+rules.unlink()
+# Exact byte limits and one-byte overflow. Measure the isolated child, no API.
+rules.write_bytes(b"x"*(4*m.MIB-review.stat().st_size))
+transcript.unlink()
+fixed = m.worker(transcript,"")
+transcript.write_bytes(b"["+b" "*(32*m.MIB-2)+b"]")
+with transcript.open("ab") as stream:
+    stream.write(b" ")
+denied(m.read,transcript,32*m.MIB)
+raw = json.dumps(events).encode()
+transcript.write_bytes(raw+b" "*(32*m.MIB-len(raw)))
+start = time.monotonic()
+measured = subprocess.check_output(["prlimit","--as=536870912","--core=0",sys.executable,
+    "-ISB","-c",source.decode(),str(transcript),fixed],env={},timeout=5)
+assert measured.startswith(b"UNKNOWN") and b"secret_canary" not in measured
+print("Observer 4+32 MiB (padded JSON): %.3fs, child high water %d KiB" %
+      (time.monotonic()-start, resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss))
+with rules.open("ab") as stream:
+    stream.write(b"x")
+denied(m.snapshot)
+PY
 echo 'Claude Review workflow fixture tests passed.'
