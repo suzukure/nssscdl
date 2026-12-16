@@ -974,6 +974,56 @@ jobs:
           python3 -IB "$RUNNER_TEMP/authorize-retirement-review.py" check "$BASE_SHA"
           echo 'authorized=true' >> "$GITHUB_OUTPUT"
 
+      - name: Pin approved review observation
+        id: observation
+        if: >-
+          steps.review-entry.outputs.continue == 'true' &&
+          steps.review-identity.outputs.mode == 'human' && steps.review-model.outputs.risk == 'standard' &&
+          github.event.action == 'ready_for_review' && github.run_attempt == '1' &&
+          github.repository == 'suzukure/nssscdl' && github.actor == github.repository_owner &&
+          github.event.sender.type == 'User' && github.event.sender.login == github.repository_owner &&
+          github.event.sender.id == github.event.repository.owner.id &&
+          github.actor_id == github.event.sender.id
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.review-token.outputs.token }}
+          BASE: ${{ steps.build-review-context.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.review-source.outputs.reviewed_head_sha }}
+          PR: ${{ steps.review-source.outputs.pr_number }}
+          PHASE: before
+        run: &review-observation |
+          # Load the regular base blob afresh in both phases, without a workspace import.
+          if result="$(/usr/bin/timeout -k 1 9 /usr/bin/prlimit --as=536870912 --core=0 --cpu=7 \
+              /usr/bin/python3 -ISB - 2>/dev/null <<'PY'
+          import hashlib, os, re, subprocess, time
+          if os.environ["PHASE"] == "after" and time.monotonic() > int(os.environ["FIXED"].split(".")[0]):
+              raise ValueError()
+          base = os.environ["BASE"]
+          path = ".github/scripts/observe-review-once.py"
+          if not re.fullmatch("[0-9a-f]{40}", base):
+              raise ValueError()
+          def fixed(*args):
+              return subprocess.check_output(["/usr/bin/git", "--no-replace-objects", *args],
+                  env={"GIT_CONFIG_NOSYSTEM":"1", "GIT_CONFIG_GLOBAL":"/dev/null",
+                       "GIT_NO_LAZY_FETCH":"1", "GIT_ALLOW_PROTOCOL":""})
+          SOURCE = fixed("cat-file", "blob", base + ":" + path)
+          oid = hashlib.sha1(b"blob %d\0" % len(SOURCE) + SOURCE).hexdigest()
+          if fixed("ls-tree", base, path) != f"100644 blob {oid}\t{path}\n".encode():
+              raise ValueError()
+          exec(compile(SOURCE, path, "exec"))
+          PY
+          )" 2>/dev/null; then
+            if [[ "$PHASE" == before && "$result" =~ ^fixed=[0-9]+\.[0-9a-f]{64}\.[0-9a-f]{64}$ ]]; then
+              echo "::add-mask::${result#fixed=}"
+              echo "$result" >> "$GITHUB_OUTPUT"
+            elif [[ "$PHASE" == after && "$result" == UNKNOWN* ]]; then
+              echo "$result" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [[ "$PHASE" == after ]]; then
+            echo UNKNOWN >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Run Claude review
         id: claude-attempt-1
         if: >-
@@ -1318,6 +1368,24 @@ jobs:
           git show "${BASE_SHA}:.github/scripts/notify-human.sh" > "$RUNNER_TEMP/notify-human.sh"
           bash "$RUNNER_TEMP/notify-human.sh" \
             "Claude requested a human decision: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/pull/${{ steps.review-source.outputs.pr_number }}"
+
+      - name: Measure approved review observation
+        if: >-
+          !cancelled() && steps.observation.outcome == 'success' && steps.observation.outputs.fixed != '' &&
+          (steps.claude-attempt-1.outcome == 'success' || steps.claude-attempt-1.outcome == 'failure')
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.review-token.outputs.token }}
+          BASE: ${{ steps.build-review-context.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.review-source.outputs.reviewed_head_sha }}
+          PR: ${{ steps.review-source.outputs.pr_number }}
+          PHASE: after
+          FIXED: ${{ steps.observation.outputs.fixed }}
+          EXECUTION_FILE: >-
+            ${{ steps.claude-attempt-1.outputs.execution_file == format('{0}/claude-execution-output.json', runner.temp)
+                && steps.claude-attempt-1.outputs.execution_file || '' }}
+        run: *review-observation
 
   merge:
     name: Merge approved PR
