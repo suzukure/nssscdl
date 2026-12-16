@@ -26,7 +26,7 @@ query($pr:Int!, $workflow:String!) {
     owner { __typename login ... on User { id } }
     object(expression:$workflow) { __typename oid }
     ref(qualifiedName:"refs/heads/main") { target { oid } }
-    issue(number:1208) {
+    issue(number:1210) {
       number state
       comments(first:100) {
         totalCount pageInfo { hasNextPage }
@@ -271,7 +271,7 @@ def active(node):
 def approval(issue, owner, command, created):
     comments = issue["comments"]
     nodes = comments["nodes"]
-    require(issue["number"] == 1208 and issue["state"] == "OPEN"
+    require(issue["number"] == 1210 and issue["state"] == "OPEN"
             and comments["pageInfo"]["hasNextPage"] is False and type(nodes) is list
             and type(comments["totalCount"]) is int and comments["totalCount"] == len(nodes) <= 100
             and all(type(c["id"]) is str and c["id"] and type(c["body"]) is str for c in nodes)
@@ -357,7 +357,7 @@ def authorize(base, head, workflow_oid):
     linked, = closing["nodes"]
     active(linked)
     require(closing["pageInfo"]["hasNextPage"] is False and linked["repository"]["nameWithOwner"] == REPO
-            and linked["number"] == int(match[1]) != 1208)
+            and linked["number"] == int(match[1]) and linked["number"] not in (1208, 1210))
     command = f"/ai observe review-once workflow:346485833 number:{number} attempt:1 pr:{pr} base:{base} head:{head}"
     comments = approval(repo["issue"], owner, command, created)
     require(time.time() - created <= 700)

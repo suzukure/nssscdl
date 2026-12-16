@@ -2044,7 +2044,7 @@ comment = dict(id="IC1", author=owner, body=command, authorAssociation="OWNER", 
                lastEditedAt=None, createdAt="2026-12-16T00:00:00Z", updatedAt="2026-12-16T00:00:00Z")
 def page(*nodes):
     return dict(nodes=list(nodes), pageInfo=dict(hasNextPage=False), totalCount=len(nodes))
-issue = dict(number=1208, state="OPEN", comments=page(comment))
+issue = dict(number=1210, state="OPEN", comments=page(comment))
 linked = dict(number=36, state="OPEN", labels=page(), repository=dict(nameWithOwner=m.REPO))
 pr = dict(number=37, state="OPEN", isDraft=False, author=owner, headRefName=branch,
           headRepository=dict(nameWithOwner=m.REPO), headRefOid=head, baseRefName="main",
@@ -2060,6 +2060,7 @@ m.ENV = dict(GH_TOKEN="secret_canary", PR="37", BASE=base, HEAD_SHA=head, RUNNER
 os.environ.update(GH_TOKEN="secret_canary", ANTHROPIC_API_KEY="secret_canary")
 def api(url, payload=None):
     if url == "/graphql":
+        assert payload["query"].count("issue(number:") == 1 and "issue(number:1210)" in payload["query"]
         assert payload["variables"] == dict(pr=37, workflow=sha+":"+m.WORKFLOW)
         return dict(data=dict(repository=graph))
     assert url == f"/repos/{m.REPO}/actions/runs/88"
@@ -2077,12 +2078,22 @@ for bad in (None, {}, "", [relation, relation], [None], [dict(relation, number=3
     denied(auth)
 run["pull_requests"] = []
 auth()
+# Keep branch and closing Issue consistent to isolate the two exclusions.
+for number in (1208, 1210):
+    linked["number"] = number
+    run["head_branch"] = pr["headRefName"] = f"human/issue-{number}-local"
+    denied(auth)
+linked["number"] = 36
+run["head_branch"] = pr["headRefName"] = branch
 example = ("本人が単独完全一致の承認を1件だけ投稿する案（例 /ai observe review-once "
            "workflow:346485833 number:<N> attempt:1 pr:<P> base:<B> head:<H>）。")
 prior = dict(comment,id="IC0",body=example,updatedAt="2026-12-15T00:00:00Z",
              createdAt="2026-12-15T00:00:00Z")
 issue["comments"] = page(prior,comment)
 auth()
+prior["updatedAt"] = run["created_at"]
+denied(auth)
+prior["updatedAt"] = prior["createdAt"]
 prior["body"] += " " + command.replace("90","91")
 denied(auth)
 issue["comments"] = page(comment)
@@ -2093,7 +2104,8 @@ for obj, key, bad in (
     (run,"repository",dict(full_name="other")), (pr,"headRefName",branch+"x"),
     (pr,"number",38), (pr,"headRefOid",base), (pr,"baseRefOid",head), (pr,"isDraft",True),
     (linked,"labels",page(dict(name="human-review-required"))), (graph["object"],"oid","other"),
-    (issue,"state","CLOSED"), (issue,"comments",page()), (comment,"body",command+" "),
+    (issue,"number",1208), (issue,"number",1211), (issue,"state","CLOSED"),
+    (issue,"comments",page()), (comment,"body",command+" "),
     (comment,"author",dict(owner,id="other")), (comment,"lastEditedAt","edited"),
     (comment,"isMinimized",True), (comment,"createdAt",run["created_at"]),
     (issue["comments"]["pageInfo"],"hasNextPage",True), (m.ENV,"GITHUB_RUN_ATTEMPT","2"),
@@ -2242,6 +2254,9 @@ m.ENV["EXECUTION_FILE"] = str(transcript)
 m.ENV["FIXED"] = "0." + fixed.split(".",1)[1]
 denied(execute)
 m.ENV["FIXED"] = fixed
+issue["state"] = "CLOSED"
+denied(execute)
+issue["state"] = "OPEN"
 comment["id"]="IC3"
 denied(execute)
 comment["id"]="IC1"
