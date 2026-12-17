@@ -399,6 +399,8 @@ Challenge tokenはSessionと独立した32 byte乱数（canonical base64url 43�
 
 consumeはtoken hash、purpose、`created_at <= T < expires_at`、未消費／非supersededを同じPrimary batchでassertする。login purposeは保存accountと現在Magic login addressの一致もassertし、メール変更後の旧リンクで認証しない。Challenge消費・binding／利用可否Guard・Session発行を同じbatchに合成する。register purposeは新規所有確認proofを現在Browserのpre-authへ保存しChallengeを消費する。proof期限は元Challengeとpre-authの期限の小さい方で延長しない。未知／期限切れ／使用済み／superseded／purpose不一致はいずれも`AUTH_FLOW_INVALID`とし、Tokenを復活・別purposeへ転用しない。
 
+#1212の非公開[Application / Port](../../src/application/student-magic-login.ts)は既存Login専用。現在のRequestでServerが検証したpre-auth hashと、同Browserの失効対象として特定済みの旧Sessionのid / hash（対象なしならnull）を、Magic bearerと分けて受ける。§10.7の発行ContextはD1 §9.2でChallenge hash・purposeとAccount・roleから組み立て、単独発行口を設けない。正常Commitを確認した場合だけ新Session tokenと期限を当該Request内に返す。結果不明時は再発行しない。匿名unsafeのSession併送判断は§10.10に残す。
+
 Mail AdapterはProvider受理／結果不明／最終失敗を内部で区別し、公開202にProvider message IDを出さない。安全かつ冪等と公式契約で確認した一時障害だけREQ-912の最大3回・exponential backoff / Retry-Afterを適用できる。受理後・結果不明・Permanent Errorを盲目的再送せず、未検証なら自動Retryしない。生tokenは送信処理memoryだけに置き、永続outboxや通常予約通知へ入れず処理終了時に破棄する。Magic配送失敗は通常Dashboard／管理者手動再送対象外とする。
 
 ### 10.7 Binding・Registration・Session issuance内部Context
@@ -442,6 +444,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
+
+#1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)は§10.2・§10.6〜8の既存Login、旧flow終了、Session発行と失敗分類を対象とする。HTTP・Cookie発行、登録、Logout、管理操作は含まない。
 
 #1205の[部分証拠](../../tests/README.md#1205-magic-request部分証拠)は§10.6の予約・Challenge保存と§10.7〜8の送信判断・失敗分類に限る。公開応答と時間傾向、consume・登録・Session発行は含まない。
 
