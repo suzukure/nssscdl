@@ -5,6 +5,8 @@ Application source code will live here. Planned areas include web/UI, API, appli
 `index.ts` はApplication Workerの最小ES modules entrypointで、現在はすべてのRequestにHTTP 503を返す。
 公開業務Endpointは未接続。開発基盤の技術契約と残りのbootstrapは [config/README.md](../config/README.md) を参照する。
 
+#1215の `application/student-magic-register.ts` と `infrastructure/d1-student-magic-register.ts` はApplication §10.6〜8・D1 §9.2の非公開部品。現在Browserの旧flow・proof終了と登録用Challenge消費・所有確認proof保存を単一batchで行う。pre-authを維持し、登録確定・招待消費・Session発行・HTTP接続は行わない。
+
 #1212の `application/student-magic-login.ts` と `infrastructure/d1-student-magic-login.ts` は既存生徒のMagic consume・Session発行を単一batchで行う非公開部品。Application §10.6〜8・D1 §9.2に従い、発行材料は正常Commit確認時だけ当該Request内に返す。Cookie併送の判定、HTTP接続、登録proof発行は含まない。
 
 #1205の `application/student-magic-request.ts` と `infrastructure/d1-student-magic-request.ts` はApplication §10.6・D1 §9.2の非公開部品。#1199の検証済みcontextと信頼する送信元を使い、#1201の送信元予約、Turnstile Port、送信先予約とChallenge保存の単一batchを順に実行する。配送材料は正常保存確認後のServer内部専用。Turnstileは試験stubのみで、HTTP・実Provider・Mail・consumeには接続しない。
