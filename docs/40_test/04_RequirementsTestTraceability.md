@@ -9,6 +9,8 @@
 
 POL/BRを本書へ重複転記しないことで、要求変更時の二重管理によるDriftを避ける。
 
+#1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)はAC-203-001〜004（再要求は旧Token非復活のみ）、AC-207-002〜003の発行・失効境界、AC-209-002の障害分類、AC-211-002・005の停止中拒否・旧Session非復活に限る。既存TCの合格判定とCoverage集計は変更しない。
+
 #1205の[Magic request部分証拠](../../tests/README.md#1205-magic-request部分証拠)はAC-201-001〜003、AC-203-001〜004、AC-204-001・003、AC-209-002、AC-210-001〜005、AC-211-002のうち、非公開の要求受付・送信判断・保存に関係する前段に限る。既存TCの合格判定やCoverage集計は変更しない。
 
 ## 2. Coverage Summary

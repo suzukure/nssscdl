@@ -1,5 +1,13 @@
 # Tests
 
+## #1212 Magic login（部分証拠）
+
+`unit/student-magic-login.test.ts` はcanonical bearer、独立したSession乱数、Server内部入力とhash、暗号処理失敗、Commit応答の整合性と再実行禁止を扱う。
+
+`d1/student-magic-login.test.ts` は隔離AUTH_DB（0001〜0016）で#1205のChallengeを別Browserから消費する。D1時刻での並行consumeに加え、固定時刻で期限等値、旧Sessionの対象限定と非復活、新Sessionからの既存Guard本人解決、Google claim前後とproof除去を検査する。成功・拒否・途中失敗の前後で他Browser、招待、予約、Guardを含めて比較する。role矛盾は読取結果への注入。実batch失敗、確定Rollbackの分類注入、Commit後の応答喪失・矛盾は区別する。
+
+TC-F-203-01〜03 / 207-02〜03 / 209-02 / 211-02〜03のうち、既存生徒のNon-Gmail認証、単回使用、発行・失効、停止中拒否、共通障害の部分に限る。Application §10.9の非機能観点は秘密の非反射、安全なエラー、無retryが対象。実配送、HTTP、Logout、管理操作、実D1の確定Rollback通知、§8.6、TC全体の合格は含まない。
+
 ## #1205 Magic request（部分証拠）
 
 `unit/student-magic-request.test.ts` は正規化、独立tokenとhash、送信元→Turnstile stub→送信先の順序・呼出回数、失敗時の材料抑止を扱う。`integration/student-auth-csrf.test.ts` は#1199で検証した当該Requestのcontextを非公開Applicationへ渡す。

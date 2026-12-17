@@ -652,6 +652,8 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 
 **既存Login:** Googleはvalidated identityとclaimed flow、Magicはtoken hashとpurposeを初期assertする。現在のbinding／連絡先／Accountを再解決し、AccountがactiveでSecurityAccess activeであることを§8.4でassertする。Google未bindingかつ一意verified連絡先一致ならGoogle bindingをINSERTする。Magicは保存accountと現連絡先keyが一致しなければ拒否する。flowを条件付きUPDATEで消費し、直後に`changes() = 1`をassertする。新Sessionを§8.4に従いINSERT、同Browser旧Sessionがあればそのid / hashだけを失効させる。最終Guardでflow消費、binding／Magic連絡先一致、新Sessionと最新lifecycle / access / 期限を再assertする。正常CommitだけがCookie発行可能となる。
 
+#1212の[D1 Adapter](../../src/infrastructure/d1-student-magic-login.ts)は既存Magic Loginについて、事前候補のChallenge保存値と現連絡先を初期・最終Guardで照合する。Guardに旧flow集合（verifierを除く）、旧proofの参照と期限、対象旧Session、pre-auth期間を捕捉する。旧proofは破棄専用で登録許可に使わない。既に失効した対象の失効時刻を保持する。FK順の削除後も捕捉した期限とconsume・Session保存値を再assertし、全statementの正常応答、Guard識別子・T、新Sessionの保存値とGuard除去を照合する。例外単独や欠落・矛盾応答は結果不明とし、確定Rollback時だけ末尾のPrimary再照合を行う。
+
 **新規所有確認:** 対象Google / Magic flowと現在Browser pre-authの有効性を同様にassertする。flow消費と`student_registration_proofs`への保存を同じbatchで行う。Server検証済みemail / issuer / subjectと元flow期限を保存し、proof expiryを元flowとpre-authの期限の小さい方にする。古いproofは同Browserの新しい明示flowだけが置換可能とし、Session発行・Actor生成はまだ行わない。source IDはGoogleなら`student_google_flows.id`、Magicなら`student_magic_challenges.token_hash`。proofのsource列が指す消費済みflowのpurpose／元期限を保存・再利用時にassertする。Magicではsourceのemail keyとの一致もassertする。Googleのemail / issuer / subjectは当該claim後にAdapterが検証した結果だけをproofへ保存し、Google flow表へ不要に複製しない。
 
 **登録確定:** pre-auth／proof／元flowの対応と期限をassertし、Application §10.7の順序で既存binding／verified連絡先を再照合する。既存一意Accountへ接続する場合は必要なbindingだけを追加し、mode／招待をLogin条件にしない。新規時は最新modeを同じbatchで読み、Invitation Onlyなら招待purpose／期限／未使用／非supersededをassert、consume UPDATE後`changes() = 1`をassertする。新Student、SecurityAccess active、Account、contacts、必要なGoogle bindingをINSERTする。Magic AuthMethodはverified contactsから利用可能となる。新／既存Accountの§8.4 issuance predicateをassertし、proofをDELETEして`changes() = 1`をassert、新SessionをINSERTする。最終Guardでproof不在、必要招待消費、現在binding / contact / access / lifecycle、新Sessionの期限を再assertし、pre-authを削除する。Google / Magic source行は最終Guardまでconsumedを保ち、復活させない。
@@ -670,6 +672,8 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 #1173の`0013`は初期mode行を作らず、既存認証・予約行を変えない。連絡先・binding・modeのDDL制約と既存Integrityのlocal D1部分検証のみを[tests/README.md](../../tests/README.md)に記録し、明示的なmode provisioning・Provider flow実装・有効化とは区別する。
 #1191の`0014`はpre-auth / Invitationを空で追加する。local D1の検証は§9.1の固定期限差分・pending index・既存schema / row / View / Integrity保持を対象とする。実行時期限、再発行と消費の原子性は後続flowの検証対象とする。
 #1193の`0015`はGoogle flow / Magic Link Challengeを空で追加する。[local D1試験](../../tests/README.md)は§9.1のhash・FK・固定期限差分・pending indexと既存schema / row / View / Integrityの保持を照合する。claim・consume・supersedeの条件付き更新および原子性は§9.2の後続検証に含める。
+#1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)は既存Loginの原子的batch、競合、全Rollback、応答喪失と§8.3の本人解決を扱う。
+
 #1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。#1205の[隔離試験](../../tests/README.md#1205-magic-request部分証拠)は実際のChallenge判断との合成、旧行失効と新行保存、全Rollback、応答喪失を扱う。proofの発行・消費は後続検証とする。
 #1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。外部交換後の消費・verifier消去、実D1のRollback通知と§8.6の検証は残る。
 

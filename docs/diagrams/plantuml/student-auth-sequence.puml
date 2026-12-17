@@ -109,6 +109,15 @@ end
 alt Provider / Challenge valid; existing binding or verified contact match
   App -> D1: One batch: assert flow / binding / latest access; consume; issue NEW Session
   D1 -> D1: Initial + final section 8.4 issuance predicate; full rollback on failure
+  note over App,D1
+    Isolated #1212 (existing Magic login only), one batch
+    Check current Browser, Challenge, Account and contact.
+    Supersede pending Google flows including claims, clear verifiers and remove old proof.
+    Consume once, issue Session and revoke only the identified old target.
+    Recheck access and expiry, delete Google flows before pre-auth.
+    Return internal token and expiry only on confirmed Commit.
+    Unknown outcome: no material or retry. HTTP composition remains pending.
+  end note
   D1 --> App: Commit
   App --> HTTP: Authenticated result (no Account ID or provider token)
   HTTP --> UI: Session Cookie; Google 303 /student or Magic 200 next=student
