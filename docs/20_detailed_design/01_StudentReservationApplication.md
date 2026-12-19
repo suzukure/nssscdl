@@ -401,6 +401,8 @@ consumeはtoken hash、purpose、`created_at <= T < expires_at`、未消費／�
 
 #1212の非公開[Application / Port](../../src/application/student-magic-login.ts)は既存Login専用。現在のRequestでServerが検証したpre-auth hashと、同Browserの失効対象として特定済みの旧Sessionのid / hash（対象なしならnull）を、Magic bearerと分けて受ける。§10.7の発行ContextはD1 §9.2でChallenge hash・purposeとAccount・roleから組み立て、単独発行口を設けない。正常Commitを確認した場合だけ新Session tokenと期限を当該Request内に返す。結果不明時は再発行しない。匿名unsafeのSession併送判断は§10.10に残す。
 
+#1215の非公開[Application / Port](../../src/application/student-magic-register.ts)はregister専用。現在のRequestでServerが検証したpre-auth hashとMagic bearerを分けて受け、両hashだけをD1 §9.2へ渡す。正常Commitを確認した当該Requestにだけ所有確認の成功を返す。proofはServer内に保持し、Actor・Session・登録許可を生成しない。§10.7の登録確定と§10.10のSession併送判断は後続に残す。
+
 Mail AdapterはProvider受理／結果不明／最終失敗を内部で区別し、公開202にProvider message IDを出さない。安全かつ冪等と公式契約で確認した一時障害だけREQ-912の最大3回・exponential backoff / Retry-Afterを適用できる。受理後・結果不明・Permanent Errorを盲目的再送せず、未検証なら自動Retryしない。生tokenは送信処理memoryだけに置き、永続outboxや通常予約通知へ入れず処理終了時に破棄する。Magic配送失敗は通常Dashboard／管理者手動再送対象外とする。
 
 ### 10.7 Binding・Registration・Session issuance内部Context
@@ -445,6 +447,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
 
+#1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)は§10.6〜8の登録用Challenge消費、proof発行と失敗分類を対象とする。
+
 #1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)は§10.2・§10.6〜8の既存Login、旧flow終了、Session発行と失敗分類を対象とする。HTTP・Cookie発行、登録、Logout、管理操作は含まない。
 
 #1205の[部分証拠](../../tests/README.md#1205-magic-request部分証拠)は§10.6の予約・Challenge保存と§10.7〜8の送信判断・失敗分類に限る。公開応答と時間傾向、consume・登録・Session発行は含まない。
@@ -459,7 +463,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費、#1203の後のProvider交換・binding・Registration proof発行は後続実装とする。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費、#1203の後のGoogle Provider交換・binding・Google由来のRegistration proof発行は後続実装とする。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 

@@ -122,7 +122,15 @@ alt Provider / Challenge valid; existing binding or verified contact match
   App --> HTTP: Authenticated result (no Account ID or provider token)
   HTTP --> UI: Session Cookie; Google 303 /student or Magic 200 next=student
 else Valid new identity
-  App -> D1: Consume flow + save Browser-bound proof with original expiry
+  App -> D1: Consume flow + save Browser-bound proof until min(source expiry, pre-auth expiry)
+  note over App,D1
+    Isolated #1215 (Magic register), one batch
+    Check register Challenge and current Browser, independent of request origin Browser.
+    Supersede pending Google flows including claims, clear verifiers and remove old proof.
+    Consume once and copy verified email, key and optional Invitation hash to proof.
+    Keep pre-auth. Recheck source, proof and deadlines before Commit.
+    No Session or Invitation consumption. Unknown outcome gives no success or retry.
+  end note
   HTTP --> UI: Google 303 /student/register or Magic 200 next=registration
   UI -> HTTP: GET registration (same-origin pre-auth)
   HTTP --> UI: 200 Server-verified email

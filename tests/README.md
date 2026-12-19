@@ -1,5 +1,13 @@
 # Tests
 
+## #1215 Magic register（部分証拠）
+
+`unit/student-magic-register.test.ts` はcanonical bearer、現在RequestのServer入力、暗号・prepare失敗、確定Rollbackの分類注入、応答不整合と無retryを扱う。
+
+`d1/student-magic-register.test.ts` は#1212と共通の `d1/magic-consume-fixture.ts`（隔離AUTH_DB、0001〜0016）で実Magic request由来のNon-Gmail Challengeを別Browserで消費する。旧proof置換、claimedを含む旧flow終了、任意招待の引継ぎ、両期限、並行consume、Google claim競合、拒否・途中失敗時の全Rollback、Commit後の応答喪失を同一DBの前後で検査する。
+
+TC-F-203-01〜03・209-02の所有確認、旧Token非復活と障害分類の部分に限る。登録確定、実配送、HTTP、実D1確定Rollback通知、D1 §8.6、TC全体の合格は含まない。
+
 ## #1212 Magic login（部分証拠）
 
 `unit/student-magic-login.test.ts` はcanonical bearer、独立したSession乱数、Server内部入力とhash、暗号処理失敗、Commit応答の整合性と再実行禁止を扱う。
