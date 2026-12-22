@@ -12,9 +12,18 @@ interface Binding {
   readonly redirectUri: string;
 }
 
+export interface GoogleClaimTimes {
+  readonly claimedAt: number;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+  readonly invitationHash: string | null;
+  readonly browserCreatedAt: number;
+  readonly browserExpiresAt: number;
+}
+
 export type GoogleCommand = Binding & (
   | { kind: "start"; id: string; nonceHash: string; verifier: string; invitationHash: string | null }
-  | { kind: "terminate"; id: string; nonceHash: string; verifier: string }
+  | { kind: "terminate"; id: string; nonceHash: string; verifier: string; original?: GoogleClaimTimes }
   | { kind: "code" | "error" }
 );
 
@@ -27,14 +36,15 @@ export type GoogleCommit =
   | { status: "committed"; kind: "terminate" }
   | { status: "committed"; kind: "start" }
   | { status: "committed"; kind: "error" }
-  | { status: "committed"; kind: "code"; id: string; nonceHash: string; verifier: string; redirectUri: string };
+  | { status: "committed"; kind: "code"; id: string; nonceHash: string; verifier: string; redirectUri: string; original: GoogleClaimTimes };
 
 export interface StudentGoogleStore {
   execute(command: GoogleCommand): Promise<GoogleCommit | GoogleFailure>;
 }
 
 type Outcome = GoogleFailure | { status: "limited"; retryAfter: number } |
-  Exclude<GoogleCommit, { kind: "start" | "terminate" }> |
+  Exclude<GoogleCommit, { kind: "start" | "terminate" | "code" }> |
+  (Extract<GoogleCommit, { kind: "code" }> & { stateHash: string }) |
   { status: "committed"; kind: "start"; state: string; nonce: string; challenge: string; redirectUri: string };
 
 const unavailable = { status: "not-started", code: "SERVICE_UNAVAILABLE" } as const;
@@ -109,8 +119,15 @@ export class StudentGoogleFlow {
       if (result.redirectUri !== redirectUri || typeof result.id !== "string" || !result.id ||
           typeof result.nonceHash !== "string" || !/^[a-f0-9]{64}$/.test(result.nonceHash) ||
           typeof result.verifier !== "string" || !isCanonicalToken(result.verifier)) return unknown;
+      const times = result.original;
+      if (!times || ![times.createdAt, times.expiresAt, times.claimedAt, times.browserCreatedAt,
+        times.browserExpiresAt].every(Number.isSafeInteger) || times.expiresAt !== times.createdAt + 600 ||
+        times.browserExpiresAt !== times.browserCreatedAt + 1800 ||
+        times.claimedAt < Math.max(times.createdAt, times.browserCreatedAt) ||
+        times.claimedAt >= Math.min(times.expiresAt, times.browserExpiresAt) ||
+        !(times.invitationHash === null || (typeof times.invitationHash === "string" && /^[a-f0-9]{64}$/.test(times.invitationHash)))) return unknown;
       return { status: "committed", kind: "code", id: result.id, redirectUri,
-        nonceHash: result.nonceHash, verifier: result.verifier };
+        stateHash: command.stateHash, nonceHash: result.nonceHash, verifier: result.verifier, original: { ...times } };
     } catch {
       return unknown;
     }

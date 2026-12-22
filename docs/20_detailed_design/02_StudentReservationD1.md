@@ -616,7 +616,7 @@ CREATE INDEX ix_student_auth_rate_window
   ON student_auth_rate_events(bucket, key_hash, accepted_at);
 ```
 
-ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invitation / Magic tokenも独立32 byte乱数のcanonical43文字で、生tokenはDBへ入れない。`state_hash / nonce_hash / preauth_hash`も受信ASCII値のSHA-256。PKCE verifierはcode交換に必要な短期秘密であり、Google flowだけに保持し、claim後の処理終了／期限でNULLにする。raw Provider ID / access / refresh token、callback codeは保存しない。
+ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invitation / Magic tokenも独立32 byte乱数のcanonical43文字で、生tokenはDBへ入れない。`state_hash / nonce_hash / preauth_hash`も受信ASCII値のSHA-256。PKCE verifierはcode交換に必要な短期秘密であり、Google flowだけに保持し、正常な処理終端でNULLにする。消去不能・結果不明・途中終了時は§9.3に従う。raw Provider ID / access / refresh token、callback codeは保存しない。
 
 `student_contacts`は氏名・現在の所有確認済み連絡先の正本とし、logical Magic AuthMethodのlogin addressはこの行から導出する。別のMagic address列を作ってずらさない。`email_key`はApplication §10.6の単一正規化関数の結果であり、Student role scopeだけの一意性。GoogleはApplication §10.5の方式Aを満たすidentityだけを扱い、hdは永続化しない。Google bindingはstable `(issuer, subject)`だけをAccountへ結び、Google emailを連絡先変更の入力にしない。既存bindingを別AccountへUPDATE / UPSERTしない。個人情報削除完了まではdeletedの連絡先keyも予約され、Cleanupが当該行を削除／匿名化してkeyを解放した後だけ再登録可能となる。
 
@@ -660,6 +660,12 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 
 #1215の[D1 Adapter](../../src/infrastructure/d1-student-magic-register.ts)はregister専用。Primary候補の正規化emailとkey、招待hash、Challengeと現在pre-authの固定期間を照合し、初期・最終Guardで両hash、purpose、Accountなし、保存値と期限を再確認する。#1212と共通の旧flow集合・旧proof捕捉とBrowser切替Guardを使い、pre-authは維持する。条件付き単回消費とproof保存の各変更件数、消費時刻T、source対応、issuer / subjectのNULL、招待hash、短い方の期限と最終時点の有効性をassertする。全statement正常応答、Guard ID・T、消費・proof保存内容、Guard除去の一致を確認する。確定RollbackのみPrimary再照合し、例外単独・応答欠落・矛盾は結果不明として再実行しない。
 
+**Google最終consume（#1219）:** [非公開Adapter](../../src/infrastructure/d1-student-google-consume.ts)は、正常claimで確認した固定期限・時刻・保存値を現在のPrimary候補に照合する。stable bindingが存在すればそのAccountを優先し、未binding時だけ正規化verified連絡先を検索する。参照欠落・不整合は失敗とし、停止・削除は利用不能、新規分岐はbindingと該当連絡先がともに不存在の場合に限る。初期・最終Guardで候補と最新状態を照合し、分岐を自動変更しない。
+
+Google sourceを条件付きで単回consumeしてverifierをNULLにした後、#1212 / #1215のBrowser切替Guardで同Browserの残りの未完了flowと旧proofを終了する。Login分岐は必要なbindingだけをINSERTし、§8.4のSessionと特定済み旧Sessionの失効を合成する。最終Guardで元sourceと期限を照合した後、同Browserの全Google flowを削除してからpre-authを削除し、削除件数・不存在・元期限・発行結果を再確認する。所有確認分岐は消費済みsourceとpre-authを保持し、検証済みidentity、元Invitation hash、両方の固定期限の小さい方を持つproofを保存する。登録modeの判断・招待消費は共通登録確定に残す。全statementの正常応答、Guard ID・T、発行結果とGuard除去を照合する。
+
+最終consume後の失敗分類はApplication §10.8に従う。未実行または確定Rollbackの場合だけ、#1217と同じ終端部品で正常claim時の保存値・固定期限まで再照合してverifierのみNULLにする。対象不成立は消去成功としない。終端の最終Guardは変更1件と同一claimの保存結果・最新期限を確認し、Guard ID・T・除去の正常応答を照合する。Primary再照合は各batchの確定Rollback時に限る。
+
 **登録確定:** pre-auth／proof／元flowの対応と期限をassertし、Application §10.7の順序で既存binding／verified連絡先を再照合する。既存一意Accountへ接続する場合は必要なbindingだけを追加し、mode／招待をLogin条件にしない。新規時は最新modeを同じbatchで読み、Invitation Onlyなら招待purpose／期限／未使用／非supersededをassert、consume UPDATE後`changes() = 1`をassertする。新Student、SecurityAccess active、Account、contacts、必要なGoogle bindingをINSERTする。Magic AuthMethodはverified contactsから利用可能となる。新／既存Accountの§8.4 issuance predicateをassertし、proofをDELETEして`changes() = 1`をassert、新SessionをINSERTする。最終Guardでproof不在、必要招待消費、現在binding / contact / access / lifecycle、新Sessionの期限を再assertし、pre-authを削除する。Google / Magic source行は最終Guardまでconsumedを保ち、復活させない。
 
 成功Loginでも当該pre-authと不要proofを削除する。FKの参照順を守り、最終Guard後に当該pre-authを参照する全Google flowを先に削除し、その後pre-authを削除する。再利用不能性はflowが不存在である場合も維持する。Magic source行はpre-auth FKを持たず単回consume状態を保つ。登録proofが残る間はそのsource行をCleanupしない。
@@ -670,7 +676,7 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 
 ### 9.3 Cleanup・後続migration・検証
 
-flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓を超えて利用せず、Cleanupで参照順に除去する。hashをAuditへ複製しない。Student削除ではcontacts、Google binding、当該AccountのMagic Challengeと該当identityを含む登録proof／短期flowも直接・間接識別子として24時間以内削除・匿名化対象にする。具体削除Command全体／Recovery Purgeは#843で既存要求に従い合成し、本節だけでは有効化しない。未完了・結果不明flowも個人情報削除を理由に保持延長しない。
+flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓を超えて利用せず、Cleanupで参照順に除去する。途中終了・verifier消去不能・消去結果不明のGoogle flowも、期限で利用不可とし、物理削除は同じCleanupで扱う。hashをAuditへ複製しない。Student削除ではcontacts、Google binding、当該AccountのMagic Challengeと該当identityを含む登録proof／短期flowも直接・間接識別子として24時間以内削除・匿名化対象にする。具体削除Command全体／Recovery Purgeは#843で既存要求に従い合成し、本節だけでは有効化しない。未完了・結果不明flowも個人情報削除を理由に保持延長しない。
 
 §8 migration後、contacts / binding / 登録mode、pre-auth / Invitation、Google / Magic flow、proof、Rate Limitの順で必要なschemaを追加する。#841の§8 Guard migrationだけでは本節のProvider flowを有効化しない。適用済みmigrationや`student_session_access_v1`の意味を変えず、flow実装前に各追加保存面のmigration・一意性・FK・CHECK assertを揃える。対象環境の原子性・Server時刻・先行Commit可視性は引き続き§8.6のGateとする。
 #1173の`0013`は初期mode行を作らず、既存認証・予約行を変えない。連絡先・binding・modeのDDL制約と既存Integrityのlocal D1部分検証のみを[tests/README.md](../../tests/README.md)に記録し、明示的なmode provisioning・Provider flow実装・有効化とは区別する。
@@ -678,7 +684,7 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 #1193の`0015`はGoogle flow / Magic Link Challengeを空で追加する。[local D1試験](../../tests/README.md)は§9.1のhash・FK・固定期限差分・pending indexと既存schema / row / View / Integrityの保持を照合する。claim・consume・supersedeの条件付き更新および原子性は§9.2の後続検証に含める。
 #1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)は既存Loginの原子的batch、競合、全Rollback、応答喪失と§8.3の本人解決を扱う。
 
-#1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。#1205の[隔離試験](../../tests/README.md#1205-magic-request部分証拠)は実際のChallenge判断との合成、旧行失効と新行保存、全Rollback、応答喪失を扱う。#1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)はMagic由来のproof発行、Google claimとの競合、全Rollbackと応答喪失を扱う。Google由来のproof発行と登録確定時のproof消費は後続検証とする。
-#1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。交換成功後の消費・verifier消去、実D1のRollback通知と§8.6の検証は残る。
+#1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。#1205の[隔離試験](../../tests/README.md#1205-magic-request部分証拠)は実際のChallenge判断との合成、旧行失効と新行保存、全Rollback、応答喪失を扱う。#1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)はMagic由来のproof発行、Google claimとの競合、全Rollbackと応答喪失を扱う。登録確定時のproof消費は後続検証とする。
+#1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。#1219の[部分証拠](../../tests/README.md#1219-google最終consume部分証拠)は交換成功後の最終consume、発行分岐、確定失敗終端を照合する。実D1のRollback通知と§8.6の検証は残る。
 
 検証はApplication §10.9の既存AC / TCへ対応付ける。追加確認はclaim replay／old claimed callback、Magic同宛先並行再要求とconsume、登録mode／招待再発行race、同identity／同email並行登録、メール変更後旧Challenge、停止・削除／Loginの両Commit順、最終期限到達と全Rollbackである。local SQLiteのDDL／fixture検証はこの契約の局所検証であり、実D1／Provider／Browser試験の証明にはしない。

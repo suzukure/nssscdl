@@ -13,11 +13,11 @@ ContainerDb(db, "Main Database", "Cloudflare D1", "Account, binding, flow, regis
 Container_Boundary(worker, "Application Worker - single deploy unit") {
   Component(ui, "Student Auth UI", "Web UI", "Same-origin CSRF fetch; explicit Magic consume; registration. No bearer localStorage.")
   Component(http, "Student Auth HTTP Adapter", "HTTP / JSON", "Host Cookie, Origin / CSRF, fixed redirect and safe errors; Application document section 10.")
-  Component(auth, "Student Auth Application Service", "Application", "State / nonce / S256 PKCE (isolated #1203), isolated Magic login (#1212) and registration proof (#1215), verified identity, existing binding, registration permission and issuance composition.")
+  Component(auth, "Student Auth Application Service", "Application", "State / nonce / S256 PKCE (isolated #1203), isolated Magic login (#1212) and registration proof (#1215), same-request Google final consume and failure termination (isolated #1219); registration confirmation is future integration.")
   Component(oidc, "Google OIDC Port / Adapter", "Infrastructure", "Isolated #1217 exchange, signature / claims, Gmail or Workspace before binding; no raw provider tokens to Application.")
   Component(bot, "Turnstile Port / Adapter", "Infrastructure", "Server verification; no client success flag.")
   Component(send, "Magic Link Mail Port / Adapter", "Infrastructure", "Post-response best-effort send after Challenge commit; failure / unknown are abstracted.")
-  Component(repo, "Auth Transaction Port / D1 Adapter", "Infrastructure", "Pre-auth and binding. Isolated Magic request (#1205). Atomic consume with Browser cleanup and either Session (#1212) or proof (#1215), D1 section 9.")
+  Component(repo, "Auth Transaction Port / D1 Adapter", "Infrastructure", "Pre-auth and binding. Isolated Magic request (#1205). Atomic Google binding and Session or proof (#1219); Magic Session (#1212) or proof (#1215); Browser cleanup, D1 section 9.")
   Component(guard, "Student Session / Authorization Guard", "Application", "Every business request resolves current student_session_access_v1; D1 section 8.")
 }
 
@@ -30,7 +30,7 @@ Rel(student, google, "Top-level authorization navigation", "HTTPS")
 Rel(google, http, "GET callback; state + browser binding", "HTTPS")
 Rel(auth, bot, "After source commit only (isolated #1205 uses a stub)")
 Rel(bot, turnstile, "Verifies token / hostname / action", "HTTPS")
-Rel(auth, repo, "Separate source reservation then start or single claim (isolated #1203); consume / binding / registration / Session; latest access guard")
+Rel(auth, repo, "Separate source reservation then start or single claim (isolated #1203); same-claim consume: binding and Session or proof; verifier-only termination on known failure")
 Rel(repo, db, "Primary reads and guarded batches; provider calls outside transaction", "D1 binding")
 Rel(auth, send, "Committed Challenge; memory-only raw link")
 Rel(send, mail, "Send after rate checks; acceptance / unknown / failure", "HTTPS")

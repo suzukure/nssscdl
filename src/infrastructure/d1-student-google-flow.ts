@@ -1,5 +1,5 @@
 import { isCanonicalToken } from "../application/student-auth-primitives";
-import type { GoogleCommand, GoogleCommit, GoogleFailure, StudentGoogleStore } from "../application/student-google-flow";
+import type { GoogleClaimTimes, GoogleCommand, GoogleCommit, GoogleFailure, StudentGoogleStore } from "../application/student-google-flow";
 
 interface Result {
   success: boolean;
@@ -14,7 +14,7 @@ interface Primary {
   prepare(sql: string): Statement;
   batch(plan: Statement[]): Promise<Result[]>;
 }
-interface GoogleD1 {
+export interface GoogleD1 {
   withSession(constraint: "first-primary"): Primary;
 }
 
@@ -24,8 +24,8 @@ export class ConfirmedGoogleRollback extends Error {}
 const now = "CAST(strftime('%s','now') AS INTEGER)";
 const purpose = "'student_google_login'";
 const active = (t: string) => `created_at <= ${t} AND ${t} < expires_at`;
-const browser = (t: string) => `EXISTS (SELECT 1 FROM student_auth_preauth WHERE token_hash = ?
-  AND expires_at = created_at + 1800 AND ${active(t)})`;
+const browser = (t: string, exact = false) => `EXISTS (SELECT 1 FROM student_auth_preauth WHERE token_hash = ?
+  AND expires_at = created_at + 1800 AND ${active(t)} ${exact ? "AND created_at = ? AND expires_at = ?" : ""})`;
 const invitation = (t: string) => `(SELECT token_hash FROM student_invitations WHERE token_hash = ?
   AND purpose = 'student_invitation' AND consumed_at IS NULL AND superseded_at IS NULL
   AND expires_at = created_at + 259200 AND ${active(t)})`;
@@ -47,6 +47,8 @@ interface Candidate {
   created_at: number;
   expires_at: number;
   invitation_hash: string | null;
+  browser_created: number;
+  browser_expires: number;
 }
 
 function hash(value: unknown) {
@@ -57,17 +59,20 @@ function successful(r: Result) {
   return r?.success === true && r.error === undefined && Array.isArray(r.results);
 }
 
+const requiresClaimReceipt = (c: GoogleCommand) => c.kind === "code" || (c.kind === "terminate" && !!c.original);
+
 // Read only for planning and for classification after a certified rollback.
-async function inspect(session: Primary, c: GoogleCommand, afterRollback = false) {
+export async function inspectGoogleFlow(session: Primary, c: GoogleCommand, afterRollback = false) {
   const start = c.kind === "start";
   const terminating = c.kind === "terminate";
   const query = start
     ? `SELECT ${browser(now)} AS active, ${invitation(now)} AS selected,
         EXISTS (SELECT 1 FROM student_google_flows WHERE id = ? OR state_hash = ?) AS collision`
-    : `SELECT ${browser(now)} AS active, f.* FROM (SELECT 1) LEFT JOIN
+    : `SELECT ${browser(now)} AS active, f.*, p.created_at AS browser_created, p.expires_at AS browser_expires
+        FROM (SELECT 1) LEFT JOIN student_auth_preauth p ON p.token_hash = ? LEFT JOIN
         (SELECT id,claimed_at,nonce_hash,code_verifier,redirect_uri,created_at,expires_at,invitation_hash
          FROM student_google_flows WHERE ${terminating ? claimed(now) : claimable(now)}) f ON 1`;
-  const args = start ? [c.preauthHash, c.invitationHash, c.id, c.stateHash] : [c.preauthHash, c.preauthHash, c.stateHash];
+  const args = start ? [c.preauthHash, c.invitationHash, c.id, c.stateHash] : [c.preauthHash, c.preauthHash, c.preauthHash, c.stateHash];
   const result = await session.prepare(query).bind(...args).all();
   if (!successful(result) || result.results.length !== 1) throw new Error();
   const row = result.results[0] as Candidate & { active: number; selected: string | null; collision: number };
@@ -87,6 +92,14 @@ async function inspect(session: Primary, c: GoogleCommand, afterRollback = false
       !(row.invitation_hash === null || hash(row.invitation_hash))) return { code: integrity } as const;
   if (terminating && (row.id !== c.id || row.nonce_hash !== c.nonceHash ||
       row.code_verifier !== c.verifier || !Number.isSafeInteger(row.claimed_at))) return { code: integrity } as const;
+  if (requiresClaimReceipt(c) &&
+      (!Number.isSafeInteger(row.browser_created) || !Number.isSafeInteger(row.browser_expires))) {
+    return { code: integrity } as const;
+  }
+  if (terminating && c.original && (row.claimed_at !== c.original.claimedAt ||
+        row.created_at !== c.original.createdAt || row.expires_at !== c.original.expiresAt ||
+        row.invitation_hash !== c.original.invitationHash || row.browser_created !== c.original.browserCreatedAt ||
+        row.browser_expires !== c.original.browserExpiresAt)) return { code: integrity } as const;
   return { flow: row } as const;
 }
 
@@ -147,35 +160,44 @@ function prepare(session: Primary, c: GoogleCommand, guard: string, flow?: Candi
     const exact = `id = ? AND nonce_hash = ? AND redirect_uri = ? AND created_at = ? AND expires_at = ?
       AND invitation_hash IS ?`;
     const values = [flow.id, flow.nonce_hash, c.redirectUri, flow.created_at, flow.expires_at, flow.invitation_hash];
+    const exactBrowser = requiresClaimReceipt(c);
+    const browserArgs = exactBrowser ? [b, flow.browser_created, flow.browser_expires] : [b];
     if (c.kind === "terminate") {
       const target = `${pending} AND state_hash = ? AND purpose = ${purpose} AND ${exact} AND claimed_at = ?`;
       const params = [b, c.stateHash, ...values, flow.claimed_at];
       plan.push(
-        check(`${browser("captured_at")} AND EXISTS (SELECT 1 FROM student_google_flows
+        check(`${browser("captured_at", exactBrowser)} AND EXISTS (SELECT 1 FROM student_google_flows
           WHERE ${target} AND claimed_at BETWEEN created_at AND captured_at AND ${active("captured_at")}
-          AND code_verifier = ?)`, b, ...params, c.verifier),
+          AND code_verifier = ?)`, ...browserArgs, ...params, c.verifier),
         sql(`UPDATE student_google_flows SET code_verifier = NULL WHERE ${target} AND code_verifier = ?`,
           ...params, c.verifier),
-        check(`changes() = 1 AND ${browser(now)} AND EXISTS (SELECT 1 FROM student_google_flows
-          WHERE ${target} AND claimed_at <= ${now} AND ${active(now)} AND code_verifier IS NULL)`, b, ...params),
+        check(`changes() = 1 AND ${browser(now, exactBrowser)} AND EXISTS (SELECT 1 FROM student_google_flows
+          WHERE ${target} AND claimed_at <= ${now} AND ${active(now)} AND code_verifier IS NULL)`, ...browserArgs, ...params),
       );
     } else {
       const match = `${claimable("captured_at")} AND ${exact} AND code_verifier = ?`;
       const args = [b, c.stateHash, ...values, flow.code_verifier];
       plan.push(
-        check(`${browser("captured_at")} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${match})`, b, ...args),
+        check(`${browser("captured_at", exactBrowser)} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${match})`, ...browserArgs, ...args),
         sql(`UPDATE student_google_flows SET claimed_at = ${t}${c.kind === "error" ? ", code_verifier = NULL" : ""}
           WHERE id = ? AND ${pending} AND state_hash = ? AND purpose = ${purpose} AND claimed_at IS NULL`,
         guard, flow.id, b, c.stateHash),
         check("changes() = 1"),
-        check(`${browser(now)} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${pending}
+        check(`${browser(now, exactBrowser)} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${pending}
           AND state_hash = ? AND purpose = ${purpose} AND claimed_at = captured_at AND captured_at <= ${now} AND ${active(now)}
-          AND ${exact} AND code_verifier IS ?)`, b, b, c.stateHash, ...values, c.kind === "error" ? null : flow.code_verifier),
+          AND ${exact} AND code_verifier IS ?)`, ...browserArgs, b, c.stateHash, ...values, c.kind === "error" ? null : flow.code_verifier),
       );
     }
   }
-  plan.push(sql("SELECT id,ok FROM command_guards WHERE id = ?", guard),
-    sql("DELETE FROM command_guards WHERE id = ?", guard));
+  if (requiresClaimReceipt(c)) {
+    if (!flow) throw new Error();
+    plan.push(sql(`SELECT g.id,g.ok,g.captured_at,f.claimed_at
+      FROM command_guards g JOIN student_google_flows f ON f.id = ? WHERE g.id = ?`, flow.id, guard),
+    sql("DELETE FROM command_guards WHERE id = ? RETURNING id", guard));
+  } else {
+    plan.push(sql("SELECT id,ok FROM command_guards WHERE id = ?", guard),
+      sql("DELETE FROM command_guards WHERE id = ?", guard));
+  }
   return plan;
 }
 
@@ -186,10 +208,10 @@ export class D1StudentGoogleStore implements StudentGoogleStore {
     let session: Primary;
     let guard: string;
     let plan: Statement[];
-    let before: Awaited<ReturnType<typeof inspect>>;
+    let before: Awaited<ReturnType<typeof inspectGoogleFlow>>;
     try {
       session = this.db.withSession("first-primary");
-      before = await inspect(session, c);
+      before = await inspectGoogleFlow(session, c);
       if (before.code) return { status: "not-started", code: before.code };
       guard = crypto.randomUUID();
       plan = prepare(session, c, guard, before.flow);
@@ -203,7 +225,7 @@ export class D1StudentGoogleStore implements StudentGoogleStore {
     } catch (error) {
       if (!(error instanceof ConfirmedGoogleRollback)) return unknown;
       try {
-        const after = await inspect(this.db.withSession("first-primary"), c, true);
+        const after = await inspectGoogleFlow(this.db.withSession("first-primary"), c, true);
         return { status: "rolled-back", code: after.code ??
           (before.selected && !after.selected ? invalid : integrity) };
       } catch {
@@ -212,16 +234,31 @@ export class D1StudentGoogleStore implements StudentGoogleStore {
     }
 
     try {
+      const confirmTimes = requiresClaimReceipt(c);
+      const receiptIndex = plan.length - 2;
       if (!Array.isArray(results) || results.length !== plan.length ||
-          !Array.from(results).every((r, i) => successful(r) && r.results.length === (i === plan.length - 2 ? 1 : 0))) {
+          !Array.from(results).every((r, i) => successful(r) &&
+            r.results.length === Number(i === receiptIndex || (confirmTimes && i === receiptIndex + 1)))) {
         return unknown;
       }
-      const receipt = results[plan.length - 2].results[0] as { id: string; ok: number };
-      if (receipt.id !== guard || receipt.ok !== 1 || Object.keys(receipt).length !== 2) return unknown;
+      const receipt = results[receiptIndex].results[0] as { id: string; ok: number; captured_at: number; claimed_at: number };
+      if (receipt.id !== guard || receipt.ok !== 1 || Object.keys(receipt).length !== (confirmTimes ? 4 : 2)) return unknown;
+      if (confirmTimes) {
+        const removed = results[receiptIndex + 1].results[0] as { id: string };
+        const row = before.flow;
+        if (removed.id !== guard || Object.keys(removed).length !== 1 || !row ||
+            !Number.isSafeInteger(receipt.captured_at) ||
+            receipt.claimed_at !== (c.kind === "code" ? receipt.captured_at : row.claimed_at) ||
+            receipt.captured_at < Math.max(row.created_at, row.browser_created, row.claimed_at ?? 0) ||
+            receipt.captured_at >= Math.min(row.expires_at, row.browser_expires)) return unknown;
+      }
       if (c.kind !== "code") return { status: "committed", kind: c.kind };
       const row = before.flow;
       if (!row) return unknown;
-      return { status: "committed", kind: "code", id: row.id, nonceHash: row.nonce_hash,
+      const original: GoogleClaimTimes = { claimedAt: receipt.captured_at, createdAt: row.created_at,
+        expiresAt: row.expires_at, invitationHash: row.invitation_hash,
+        browserCreatedAt: row.browser_created, browserExpiresAt: row.browser_expires };
+      return { status: "committed", kind: "code", original, id: row.id, nonceHash: row.nonce_hash,
         verifier: row.code_verifier, redirectUri: c.redirectUri };
     } catch {
       return unknown;

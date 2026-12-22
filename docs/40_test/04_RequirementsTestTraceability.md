@@ -9,6 +9,8 @@
 
 POL/BRを本書へ重複転記しないことで、要求変更時の二重管理によるDriftを避ける。
 
+#1219の[Google最終consume部分証拠](../../tests/README.md#1219-google最終consume部分証拠)はAC-202-001〜002 / TC-F-202-01〜02、AC-205-001〜002 / TC-F-205-01〜02の検証済みidentityからのbinding、AC-207-002 / TC-F-207-02のStudent Session期限とAC-211-002 / TC-F-211-02の停止中Login拒否、AC-209-002 / TC-F-209-02の確定失敗終端・結果不明の分類を対象とする。AC-201-002 / TC-F-201-01、AC-204-002 / TC-F-204-02、AC-319-001 / TC-F-319-01はproofの招待引継ぎと既存Loginの登録mode非依存まで。既存TCの判定・Coverageは維持する。
+
 #1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)はREQ-201・204の所有確認段階、AC-203-001〜004 / TC-F-203-01〜03の期限・単回使用・Non-Gmail・旧Token非復活、AC-209-002 / TC-F-209-02の共通障害分類に限る。既存TCの判定・Coverageは変更しない。
 
 #1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)はAC-203-001〜004（再要求は旧Token非復活のみ）、AC-207-002〜003の発行・失効境界、AC-209-002の障害分類、AC-211-002・005の停止中拒否・旧Session非復活に限る。既存TCの合格判定とCoverage集計は変更しない。
