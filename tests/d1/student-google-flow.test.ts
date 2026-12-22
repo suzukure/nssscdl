@@ -139,6 +139,8 @@ it.each(["code", "error"] as const)("binds %s to Browser and state and commits e
   const result = await service(T + 3).callback(browser, kind, valid.state);
   expect(result).toEqual(kind === "error" ? { status: "committed", kind } : {
     status: "committed", kind, id: row.id, nonceHash: row.nonce_hash, verifier: row.code_verifier, redirectUri: uri,
+    stateHash: row.state_hash, original: { claimedAt: T + 3, createdAt: T + 2, expiresAt: T + 602,
+      invitationHash: null, browserCreatedAt: T, browserExpiresAt: T + 1800 },
   });
   for (const replay of ["code", "error"] as const) {
     expect(await service(T + 4).callback(browser, replay, valid.state)).toEqual(invalid);
@@ -326,7 +328,7 @@ it("leaves other flows and proofs alone on error", async () => {
   ] });
 });
 
-it.each(["invalid", "lost", "rollback", "expired", "replacement", "other", "prepared"])(
+it.each(["invalid", "lost", "rollback", "expired", "replacement", "other"])(
   "isolates the claimed flow after exchange (%s)", async mode => {
     await history();
     const s = await start();
@@ -368,18 +370,15 @@ it.each(["invalid", "lost", "rollback", "expired", "replacement", "other", "prep
           await start(service(T + 2));
           replacement = await snapshot();
         }
-        if (mode === "prepared") return { identity: { issuer: "issuer", subject: "s",
-          verifiedEmail: { email: "a@gmail.com", emailKey: "a@gmail.com" } } };
         return { code: "AUTH_FLOW_INVALID" };
       },
-    });
+    }, { async execute() { throw new Error("unexpected consume"); } });
     const result = await app.callback(mode === "other" ? other : browser, s.state, "code");
     expect(exchanges).toBe(mode === "other" ? 0 : 1);
     expect(batches).toBe(mode === "other" ? 0 : ["invalid", "lost", "rollback"].includes(mode) ? 2 : 1);
-    expect(reads).toBe(mode === "rollback" ? 3 : ["other", "prepared"].includes(mode) ? 1 : 2);
+    expect(reads).toBe(mode === "rollback" ? 3 : mode === "other" ? 1 : 2);
     expect(await events()).toHaveLength(mode === "replacement" ? 3 : 2);
-    if (mode === "prepared") expect(result.status).toBe("prepared");
-    else expect(result).toEqual(mode === "lost" ? unknown :
+    expect(result).toEqual(mode === "lost" ? unknown :
       mode === "rollback" ? { status: "rolled-back", code: "INTEGRITY_STATE_UNAVAILABLE" } :
       mode === "invalid" ? { status: "terminated", code: "AUTH_FLOW_INVALID" } : invalid);
     const last = before.flows.at(-1)!;

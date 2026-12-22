@@ -378,7 +378,9 @@ stateを知るだけ、Google成功flag、ClientからPOSTされたID tokenで�
 
 #1203の非公開[Application / Port](../../src/application/student-google-flow.ts)は同一Requestで検証済みのpre-auth hash、信頼するplatform IP、Server設定の固定callback URIを使う。start、code、errorはそれぞれ§10.6の同じ `reserveGoogleSource` で独立に予約し、予約Commit確認後だけD1 §9.2の該当batchへ進む。後段の失敗で予約を戻さない。正常Commit応答を確認したstartだけがstate / nonce / S256 challengeとURIを、codeだけがflow ID / verifier / nonce hashとURIをServer内部へ返す。error終端のCommitは認証成功を意味しない。callback codeやProvider error本文はこのPortへ渡さない。
 
-#1217の非公開[Application](../../src/application/student-google-provider.ts)は#1203のCommit後だけ[Adapter](../../src/infrastructure/student-google-oidc.ts)に接続する。Workers標準のFetch互換PortとWeb Cryptoを使い、追加依存なしで固定HTTPS先から公開鍵を取得し、kidに一意に対応するRSA署名鍵で検証する。redirectは禁止。交換と鍵取得にはServer設定の通信期限を適用し、通信断・timeout・応答欠損や矛盾は AUTH_PROVIDER_UNAVAILABLE、明示的なcode拒否（400 invalid_grant）は AUTH_FLOW_INVALID とする。失敗時はD1 §9.2の終端結果を確認し、消去不明なら結果不明を維持する。成功時は同一Request内のpreparedまで。手順6の最終batch（verifier消去を含む）と公開接続は後続。
+#1217の非公開[Application](../../src/application/student-google-provider.ts)は#1203のCommit後だけ[Adapter](../../src/infrastructure/student-google-oidc.ts)に接続する。Workers標準のFetch互換PortとWeb Cryptoを使い、追加依存なしで固定HTTPS先から公開鍵を取得し、kidに一意に対応するRSA署名鍵で検証する。redirectは禁止。交換と鍵取得にはServer設定の通信期限を適用し、通信断・timeout・応答欠損や矛盾は AUTH_PROVIDER_UNAVAILABLE、明示的なcode拒否（400 invalid_grant）は AUTH_FLOW_INVALID とする。失敗時はD1 §9.2の終端結果を確認し、消去不明なら結果不明を維持する。成功時は#1219の非公開最終consumeへ進む。同一Requestで確認したclaimのBrowser、state hash、ID、nonce hash、固定URI、verifier、claim時刻、元の固定期限と任意Invitation hashを検証済みidentityとともにD1 §9.2へ渡す。公開接続は後続。
+
+#1219は既存Loginと新規所有確認のいずれかを一回の最終batchで確定する。旧Session失効対象は同一RequestでServerが特定したid / hashだけを受ける。既存Loginでは正常Commit確認後に限り新Session tokenと期限を内部返却し、所有確認ではproof保存の成否だけを返す。Loginと所有確認に共通する失敗処理は§10.8を正とする。
 
 ### 10.6 Magic Link・悪用防止・配送
 
@@ -434,6 +436,8 @@ Session issuanceへ渡す内部型は`{accountId, roleScope: "student", sourceFl
 
 不正JSON等は既存`INVALID_REQUEST`、D1 / Turnstile障害・環境Gateは既存`SERVICE_UNAVAILABLE`（代替経路が必ず解決するとは案内しない）、永続化Invariant異常は既存`INTEGRITY_STATE_UNAVAILABLE`。Mail障害だけはrequestの202へ隠蔽し内部観測する。code検証不成立／Google利用者取消は`AUTH_FLOW_INVALID`、Google利用不能は`AUTH_PROVIDER_UNAVAILABLE`へAdapterで分類する。HTTP status／生Provider文字列だけからAccount状態や原因を推測しない。
 
+Google検証成功後、最終consumeが未実行または確定Rollbackの場合だけ、D1 §9.2の同一有効claim限定のverifier消去を最大1回試行する。消去の正常Commitを確認できれば元の最終consume失敗分類を保持し、終端不成立が確定すれば終端の安全な分類を返す。終端結果不明はcallback全体を `unknown / SERVICE_UNAVAILABLE` とし、元の最終consume確定失敗は内部で区別する。最終consume自体の結果不明では追加終端・Primary再照合を行わない。いずれも再交換・最終consume再試行・Session/proof再発行を行わず、先行claimとRate Limitの正常Commitは維持する。
+
 業務RequestはD1 §8.3の順序で、欠損／未知／失効／期限切れ／停止／削除は401 `UNAUTHENTICATED`、有効な認証済みSessionに操作権限がない場合だけ403 `FORBIDDEN`、判定不能は503とする。Student専用Cookieに未知tokenやAdmin tokenを入れた場合はStudent lookup不存在の401であり、Admin認証が成功したことにしない。停止・解除後の古いSessionを403のために復活させない。
 
 Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該id / hashを失効させ、同じbatchの最終assertで失効を確認する。並行Logout／停止ですでに失効していれば非復活を保ったまま204、他Sessionは失効させない。Request開始時から未知／失効Sessionの場合は401とCookie除去（Logout成功とは表示しない）。batch／再照合が失敗・応答不明なら503として成功を推測せず、Server失効確認後にだけCookieを除去する。
@@ -449,6 +453,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
+
+#1219の[Google最終consume部分証拠](../../tests/README.md#1219-google最終consume部分証拠)は§10.5・§10.7〜8のbinding、Session / proofの排他発行、確定失敗終端と結果不明の分類を対象とする。
 
 #1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)は§10.6〜8の登録用Challenge消費、proof発行と失敗分類を対象とする。
 
@@ -466,7 +472,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費、#1203の後のGoogle Provider交換・binding・Google由来のRegistration proof発行は後続実装とする。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費と共通登録確定は後続実装とする。Googleの非公開実装は#1203のstart / claim、#1217のProvider検証・失敗終端、#1219の最終consumeと確定失敗終端まで。途中終了・消去不能・消去結果不明の期限CleanupはD1 §9.3を参照する。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 

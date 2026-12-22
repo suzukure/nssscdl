@@ -58,7 +58,7 @@ alt Google
     App -> D1: Guarded clear verifier on matching live claim only
     App --> HTTP: Failure even if cleanup unknown; no retry
   end
-  OIDC --> App: Prepared issuer / subject / email (#1217 stops here)
+  OIDC --> App: Verified issuer / subject / email for this claim
   note over App, OIDC
     Isolated #1203: start and both callbacks require confirmed reservation.
     Unknown claim outcome: no exchange, no retry.
@@ -112,12 +112,22 @@ else Magic Link
   HTTP -> App: Validate current Browser, token format and purpose
 end
 
+note over App,D1
+  #1219 failure handling (both Google branches)
+  Final consume not started or confirmed rolled back: try erasing the same live claim once.
+  Confirmed erasure preserves the consume failure. Confirmed erasure failure uses its safe classification.
+  Unknown erasure: callback unknown, with the known consume failure kept separately.
+  Unknown consume: no erasure, reread, exchange or reissue.
+end note
+
 alt Provider / Challenge valid; existing binding or verified contact match
   App -> D1: One batch: assert flow / binding / latest access; consume; issue NEW Session
   D1 -> D1: Initial + final section 8.4 issuance predicate; full rollback on failure
   note over App,D1
-    Isolated #1212 (existing Magic login only), one batch
-    Check current Browser, Challenge, Account and contact.
+    Isolated #1219 (Google): stable binding first; link verified contact only if unbound.
+    Consume exact claim and clear verifier in the same Session batch.
+    Isolated #1212 (Magic): check login Challenge and current contact.
+    Check current Browser, source, Account and applicable binding or contact.
     Supersede pending Google flows including claims, clear verifiers and remove old proof.
     Consume once, issue Session and revoke only the identified old target.
     Recheck access and expiry, delete Google flows before pre-auth.
@@ -130,13 +140,16 @@ alt Provider / Challenge valid; existing binding or verified contact match
 else Valid new identity
   App -> D1: Consume flow + save Browser-bound proof until min(source expiry, pre-auth expiry)
   note over App,D1
-    Isolated #1215 (Magic register), one batch
+    Isolated #1219 (Google): recheck absence of binding and matching contact.
+    Clear verifier and retain the consumed Google source and pre-auth.
+    Isolated #1215 (Magic register):
     Check register Challenge and current Browser, independent of request origin Browser.
     Supersede pending Google flows including claims, clear verifiers and remove old proof.
     Consume once and copy verified email, key and optional Invitation hash to proof.
     Keep pre-auth. Recheck source, proof and deadlines before Commit.
     No Session or Invitation consumption. Unknown outcome gives no success or retry.
   end note
+  D1 --> App: Confirmed Commit before reporting proof success
   HTTP --> UI: Google 303 /student/register or Magic 200 next=registration
   UI -> HTTP: GET registration (same-origin pre-auth)
   HTTP --> UI: 200 Server-verified email

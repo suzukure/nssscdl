@@ -404,6 +404,8 @@ Magic Link要求は公開入口でTurnstile、送信先（初期値60秒1回・1
 
 Open RegistrationはREQ-202適格のverified Google emailまたはMagic Linkで所有確認したemailから新Student / Student Accountを作成できる。Invitation Onlyでは有効な72時間のInvitationなしに新Studentを作らず、Invitation emailとGoogle emailの一致は求めない。再発行は新Tokenで旧Tokenを無効化する。Registration modeは既存StudentのLoginには使わない。削除済みStudentと同じemailの新登録には新しいStudent IDを発行する。
 
+Google検証後の既存Loginまたは所有確認の原子的な確定と失敗終端は詳細設計Application §10.5 / §10.8、D1 §9.2を参照する。
+
 ### 10.2 認可、CSRF、Admin初期化
 
 `/api/me/...` はStudent Sessionから内部Student IDを、`/api/admin/...` はAdmin SessionからAdmin Actor / RoleをServer側で解決する。認証成功だけでRoleを付与せず、明示的な登録・Invitation・Admin setup / method追加FlowでAccountを作成・bindingする。Role判定にClient入力やURLだけを使わない。

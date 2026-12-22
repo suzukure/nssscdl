@@ -1,6 +1,6 @@
 import { beforeAll, expect, it, vi } from "vitest";
 import { GoogleOidc } from "../../src/infrastructure/student-google-oidc";
-import { StudentGoogleProvider } from "../../src/application/student-google-provider";
+import { StudentGoogleProvider, type GoogleConsumeCommand } from "../../src/application/student-google-provider";
 import { hashStudentAuthToken, createStudentPkceChallenge } from "../../src/application/student-auth-primitives";
 
 import { signer, settings } from "../integration/student-google-fixture";
@@ -10,6 +10,8 @@ beforeAll(async () => { fixture = await signer(); });
 const state = "A".repeat(43);
 const browser = { preauthHash: "a".repeat(64), platformIp: "192.0.2.1" };
 const now = 1800000000;
+const original = { claimedAt: now, createdAt: now, expiresAt: now + 600, invitationHash: null,
+  browserCreatedAt: now, browserExpiresAt: now + 1800 };
 const claims = { iss: settings.issuer, sub: "student", email: "A@GMAIL.COM", email_verified: true,
   aud: "client", nonce: state, exp: now + 1, iat: now, nbf: now };
 async function run(patch = {}, mode = "") {
@@ -28,6 +30,7 @@ async function run(patch = {}, mode = "") {
     if (mode === "grant") return Response.json({ error: "invalid_grant" }, { status: 400 });
     return Response.json(mode === "missing" ? {} : mode === "conflict" ? { error: "private", id_token } : { id_token });
   });
+  let consumed: GoogleConsumeCommand | undefined;
   const app = new StudentGoogleProvider({ async reserveGoogleSource() {
     calls.push("reserve");
     return { status: "committed" };
@@ -35,9 +38,13 @@ async function run(patch = {}, mode = "") {
     calls.push(c.kind);
     if (mode === "unknown") return { status: "unknown", code: "SERVICE_UNAVAILABLE" };
     if (c.kind === "code") return { status: "committed", kind: "code", id: "id",
-      nonceHash: await hashStudentAuthToken(state), verifier: state, redirectUri: settings.redirectUri };
+      nonceHash: await hashStudentAuthToken(state), verifier: state, redirectUri: settings.redirectUri, original };
     return { status: "committed", kind: "terminate" };
-  } }, new GoogleOidc(mode === "timeout" ? { ...settings, timeoutMs: 1 } : settings, request));
+  } }, new GoogleOidc(mode === "timeout" ? { ...settings, timeoutMs: 1 } : settings, request), { async execute(command) {
+    calls.push("consume");
+    consumed = command;
+    return { status: "committed", kind: "proof", sourceId: "id", createdAt: now, expiresAt: now + 600 };
+  } });
   const clock = vi.spyOn(Date, "now").mockReturnValue(now * 1000);
   try {
     const result = await app.callback(browser, state, "code&");
@@ -47,7 +54,7 @@ async function run(patch = {}, mode = "") {
         grant_type: "authorization_code", code: "code&", client_id: "client", client_secret: "private",
         redirect_uri: settings.redirectUri, code_verifier: state });
     }
-    return { result, calls };
+    return { result, calls, ...(consumed ? { consumed } : {}) };
   } finally {
     clock.mockRestore();
   }
@@ -56,9 +63,16 @@ const order = ["reserve", "code", settings.tokenEndpoint, settings.keysEndpoint]
 it.each([{}, { email: "A@school.org", hd: "workspace.org", aud: ["other", "client"], azp: "client" }])(
   "prepares only the verified identity %j", async patch => {
     const email = patch.email ?? claims.email;
-    expect(await run(patch)).toEqual({ calls: order, result: { status: "prepared", id: "id",
-      identity: { issuer: settings.issuer, subject: "student",
-        verifiedEmail: { email, emailKey: patch.email ?? "A@gmail.com" } } } });
+    expect(await run(patch)).toEqual({ calls: [...order, "consume"], result: { status: "committed", kind: "proof" },
+      consumed: {
+        preauthHash: browser.preauthHash, oldSession: null, sessionId: expect.any(String),
+        sessionHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        claim: { kind: "terminate", id: "id", preauthHash: browser.preauthHash, verifier: state,
+          stateHash: await hashStudentAuthToken(state), nonceHash: await hashStudentAuthToken(state),
+          redirectUri: settings.redirectUri, original },
+        identity: { issuer: settings.issuer, subject: "student",
+          verifiedEmail: { email, emailKey: patch.email ?? "A@gmail.com" } },
+      } });
   });
 it.each([{ iss: "other" }, { aud: "other" }, { aud: ["client", "other"] }, { azp: "wrong" },
   { exp: now }, { iat: now + 1 }, { nbf: now + 1 }, { exp: now + 1.5 }, { nonce: "x" }, { sub: " " },
@@ -91,7 +105,7 @@ it("pins authorization and S256 to the committed start", async () => {
       if (c.kind !== "start") throw new Error();
       verifier = c.verifier;
       return { status: "committed", kind: "start" };
-    } }, new GoogleOidc(settings, vi.fn()));
+    } }, new GoogleOidc(settings, vi.fn()), { execute: vi.fn() });
   const result = await app.start(browser);
   if (result.status !== "started") throw new Error();
   const url = new URL(result.authorizationUrl);

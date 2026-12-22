@@ -223,7 +223,8 @@ it.each([false, true])("rejects signed third-party email before binding (bound=%
       calls.push(String(url));
       return Response.json(url === settings.tokenEndpoint ? { id_token } : { keys: [{ ...fixture.key, kid: "key" }] });
     });
-    const app = new StudentGoogleProvider(new D1StudentSourceRate(fixed()), new D1StudentGoogleStore(fixed()), adapter);
+    const app = new StudentGoogleProvider(new D1StudentSourceRate(fixed()), new D1StudentGoogleStore(fixed()), adapter,
+      { async execute() { throw new Error("unexpected consume"); } });
     expect(await app.callback({ ...sender, preauthHash: browser.preauthHash }, state, "code")).toEqual({
       status: "terminated", code: "AUTH_FLOW_INVALID",
     });

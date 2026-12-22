@@ -1,5 +1,11 @@
 # Tests
 
+## #1219 Google最終consume（部分証拠）
+
+`unit/student-google-consume.test.ts` と `unit/student-google-oidc.test.ts` は同一claimへの検証済みidentityの引渡し、成功材料の境界、最終consumeとverifier消去の分類・呼出回数を検査する。`d1/student-google-consume.test.ts` は既存の隔離AUTH_DB（0001〜0016）で実claimと注入Providerを接続し、stable binding優先、安全なlink、排他的なSession / proof発行、旧Session対象、FK順とsource保持、期限、競合、途中Rollback、応答喪失、同一claim限定の消去をreadbackで照合する。
+
+TC-F-201 / 202 / 204 / 205 / 207 / 209 / 211 / 319の該当経路の部分証拠。確定Rollbackは隔離fixtureの注入であり、実D1通知を証明しない。公開HTTP / UI、共通登録確定、実Provider、§8.6、既存TCの全条件、親受入・Releaseは別の検証範囲。
+
 ## #1215 Magic register（部分証拠）
 
 `unit/student-magic-register.test.ts` はcanonical bearer、現在RequestのServer入力、暗号・prepare失敗、確定Rollbackの分類注入、応答不整合と無retryを扱う。
@@ -32,7 +38,7 @@ TC-F-203-01〜03 / 207-02〜03 / 209-02 / 211-02〜03のうち、既存生徒の
 
 ## #1217 生徒Google OIDC（部分証拠）
 
-`unit/student-google-oidc.test.ts` はローカル生成RSA鍵と注入応答で固定URL・交換回数・署名・claim・方式A・安全な失敗分類を確認する。`d1/student-google-flow.test.ts` と `d1/student-magic-register.test.ts` は#1203と同じ隔離AUTH_DBで失敗終端、期限、別Browser、新start / Magicとの競合、Guard、注入Rollbackと応答喪失を扱う。TC-F-202-01 / 205-01のbinding照会前までの部分証拠。実Provider互換性、実D1の確定Rollback通知、Google成功時の最終consume・binding・proof・Session発行、公開HTTP / UIは未証明。
+`unit/student-google-oidc.test.ts` はローカル生成RSA鍵と注入応答で固定URL・交換回数・署名・claim・方式A・安全な失敗分類を確認する。`d1/student-google-flow.test.ts` と `d1/student-magic-register.test.ts` は#1203と同じ隔離AUTH_DBで失敗終端、期限、別Browser、新start / Magicとの競合、Guard、注入Rollbackと応答喪失を扱う。TC-F-202-01 / 205-01のbinding照会前までの部分証拠。実Provider互換性、実D1の確定Rollback通知、公開HTTP / UIは未証明。Google成功時の最終consumeは#1219を参照する。
 
 ## #1203 Google flow（部分証拠）
 
