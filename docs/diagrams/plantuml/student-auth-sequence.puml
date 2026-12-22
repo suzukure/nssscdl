@@ -52,7 +52,13 @@ alt Google
   OIDC -> Google: HTTPS code exchange; trusted signing keys
   Google --> OIDC: Provider response
   OIDC -> OIDC: Verify signature / claims / nonce; discard raw tokens
-  OIDC --> App: Verified issuer / subject / email OR abstract failure
+  OIDC -> OIDC: REQ-202 Gmail or signed Workspace hd before binding; discard hd
+  break Exchange or verification failure
+    OIDC --> App: Safe classification only
+    App -> D1: Guarded clear verifier on matching live claim only
+    App --> HTTP: Failure even if cleanup unknown; no retry
+  end
+  OIDC --> App: Prepared issuer / subject / email (#1217 stops here)
   note over App, OIDC
     Isolated #1203: start and both callbacks require confirmed reservation.
     Unknown claim outcome: no exchange, no retry.

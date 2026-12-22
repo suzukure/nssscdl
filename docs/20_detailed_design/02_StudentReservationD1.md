@@ -618,7 +618,7 @@ CREATE INDEX ix_student_auth_rate_window
 
 ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invitation / Magic tokenも独立32 byte乱数のcanonical43文字で、生tokenはDBへ入れない。`state_hash / nonce_hash / preauth_hash`も受信ASCII値のSHA-256。PKCE verifierはcode交換に必要な短期秘密であり、Google flowだけに保持し、claim後の処理終了／期限でNULLにする。raw Provider ID / access / refresh token、callback codeは保存しない。
 
-`student_contacts`は氏名・現在の所有確認済み連絡先の正本とし、logical Magic AuthMethodのlogin addressはこの行から導出する。別のMagic address列を作ってずらさない。`email_key`はApplication §10.6の単一正規化関数の結果であり、Student role scopeだけの一意性。Google bindingはstable `(issuer, subject)`だけをAccountへ結び、Google emailを連絡先変更の入力にしない。既存bindingを別AccountへUPDATE / UPSERTしない。個人情報削除完了まではdeletedの連絡先keyも予約され、Cleanupが当該行を削除／匿名化してkeyを解放した後だけ再登録可能となる。
+`student_contacts`は氏名・現在の所有確認済み連絡先の正本とし、logical Magic AuthMethodのlogin addressはこの行から導出する。別のMagic address列を作ってずらさない。`email_key`はApplication §10.6の単一正規化関数の結果であり、Student role scopeだけの一意性。GoogleはApplication §10.5の方式Aを満たすidentityだけを扱い、hdは永続化しない。Google bindingはstable `(issuer, subject)`だけをAccountへ結び、Google emailを連絡先変更の入力にしない。既存bindingを別AccountへUPDATE / UPSERTしない。個人情報削除完了まではdeletedの連絡先keyも予約され、Cleanupが当該行を削除／匿名化してkeyを解放した後だけ再登録可能となる。
 
 登録modeの行は既存環境設定から明示的に1行を作り、欠損をopenと推測しない。Invitation管理側は新version発行と同じbatchで同じ`invitation_id`の旧未使用行をsupersedeして新hashを保存する。対象環境・Student purpose以外の招待をこの表へ入れない。Admin管理API／監査／配送の全設計をここで完了した扱いにしない。
 
@@ -637,6 +637,8 @@ ID / 時刻は§1、hashは§8.2と同じ64文字lowercase hexとする。Invita
 **Google start（#1203）:** [D1 Adapter](../../src/infrastructure/d1-student-google-flow.ts)はbatch内のTでpre-authを再確認する。同Browserの未消費・非superseded行（期限切れ、claimedを含む）のID順の保存値、旧proofのsource・作成時刻・期限、Tで有効な任意Invitationのhash（該当なしはNULL）をGuardに捕捉する。対象行をsupersedeしてverifierをNULLにし、同Browserの旧proofを削除し、固定600秒の新行をINSERTする。各変更件数と結果をassertし、最終Guardで対象集合・新行の保存値、proof不在、Tの招待選択と採用した招待・pre-auth・新行の最新時刻での有効性を確認する。旧proofは期限に関わらず破棄し、登録可否の根拠にしない。登録modeの判断や招待消費は行わない。
 
 **Google claim:** 同じbatchでTを採取し、pre-auth有効、state hash／browser／purpose一致、`created_at <= T < expires_at`、未claim／未消費／非supersededをassertする。`UPDATE student_google_flows SET claimed_at = :T WHERE id = :id AND claimed_at IS NULL AND consumed_at IS NULL AND superseded_at IS NULL`直後に`changes() = 1`をCHECK assertする。claimはGoogle呼出より先にCommitする。以後の最終batchはclaimed行と同じpre-auth、期限、非supersededを再確認し、state再利用を許さない。古いclaimed flowの応答が新start後に戻る場合も、新startが旧claimed行をsupersedeするため成立しない。
+
+**Google交換・検証失敗（#1217）:** Primaryで同一Browser・state・purpose・flow ID・nonce hash・verifier・固定URIの有効なclaimed行を選ぶ。初期Guardでpre-auth、未消費・非superseded、期限、claim時刻と保存値を再確認し、verifierだけをNULLにする。変更1件と最終時刻での有効性・保存結果をassertし、Guard確認・除去と確定Rollback時のみの再照合は#1203と同じ。消滅・競合・期限切れを消去成功にせず、途中終了・結果不明時も再交換せず期限Cleanup責務を維持する。
 
 #1203ではcode / errorとも事前Primary読取の候補と同じID、state、Browser、固定URI、nonce hash、verifier、招待hash、作成時刻と期限を初期Guardで照合する。errorは同じclaim UPDATEでverifierをNULLにし、`consumed_at`はNULLのまま終端とする。最終Guardは保存値、claim時刻、pre-authとflowの最新時刻での有効性を確認する。各操作でGuard IDとassert結果を取得しGuardを削除する。全statementの正常応答と当該Guardの結果が揃った場合だけCommitを確認できる。確定Rollbackは末尾のPrimary再照合規則に従う。例外単独や不完全応答は結果不明とし、交換材料を返さず再実行しない。
 
@@ -677,6 +679,6 @@ flow／proof／pre-auth／Rate Limit一時行は有効期限／最大時間窓�
 #1212の[Magic login部分証拠](../../tests/README.md#1212-magic-login部分証拠)は既存Loginの原子的batch、競合、全Rollback、応答喪失と§8.3の本人解決を扱う。
 
 #1195の`0016`はRegistration proof / Rate Limitを空で追加する。[local D1試験](../../tests/README.md)で§9.1のDDL制約と既存schema / row / View / Integrityの保持を照合する。#1201の隔離試験は窓計数・予約と送信先の同一batch合成を対象とする。#1205の[隔離試験](../../tests/README.md#1205-magic-request部分証拠)は実際のChallenge判断との合成、旧行失効と新行保存、全Rollback、応答喪失を扱う。#1215の[Magic register部分証拠](../../tests/README.md#1215-magic-register部分証拠)はMagic由来のproof発行、Google claimとの競合、全Rollbackと応答喪失を扱う。Google由来のproof発行と登録確定時のproof消費は後続検証とする。
-#1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。外部交換後の消費・verifier消去、実D1のRollback通知と§8.6の検証は残る。
+#1203の[隔離試験](../../tests/README.md#1203-google-flow部分証拠)はGoogle送信元予約と開始・claim・error終端の独立Commit、競合と全Rollbackを扱う。交換成功後の消費・verifier消去、実D1のRollback通知と§8.6の検証は残る。
 
 検証はApplication §10.9の既存AC / TCへ対応付ける。追加確認はclaim replay／old claimed callback、Magic同宛先並行再要求とconsume、登録mode／招待再発行race、同identity／同email並行登録、メール変更後旧Challenge、停止・削除／Loginの両Commit順、最終期限到達と全Rollbackである。local SQLiteのDDL／fixture検証はこの契約の局所検証であり、実D1／Provider／Browser試験の証明にはしない。

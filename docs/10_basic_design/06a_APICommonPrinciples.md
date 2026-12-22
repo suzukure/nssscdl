@@ -398,11 +398,11 @@ Studentの認証・招待・連絡先一意性・送信先Rate Limitに用いる
 
 ### 10.1 Login / LogoutとRegistration
 
-GoogleはOIDC Authorization Code Flowのcallbackでstable subject、email、email verifiedを検証する。既存のStudent用bindingを優先し、未bindingなら一意なActive Studentの同一正規化verified連絡先メールへ `REQ-205` に従いlinkできる。異なるemailの既存Accountを自動mergeせず、削除済みStudentへ接続しない。AdminはAdmin Accountへ明示的にbinding済みのidentityだけを使い、email一致やStudent側の自動linkで昇格させない。Google認証入口の異常Trafficも `REQ-210` に従いRate Limitする。
+GoogleはOIDC Authorization Code Flowのcallbackでstable subject、email、email verifiedを検証する。StudentはREQ-202のメール所有確認をbinding照会前に必須とし、不成立時は存在を明かさずMagic Linkを案内する。適格なら既存のStudent用bindingを優先し、未bindingなら一意なActive Studentの同一正規化verified連絡先メールへ `REQ-205` に従いlinkできる。異なるemailの既存Accountを自動mergeせず、削除済みStudentへ接続しない。AdminはAdmin Accountへ明示的にbinding済みのidentityだけを使い、email一致やStudent側の自動linkで昇格させない。Google認証入口の異常Trafficも `REQ-210` に従いRate Limitする。
 
 Magic Link要求は公開入口でTurnstile、送信先（初期値60秒1回・1時間5回・1日10回、設定可能）と送信元のRate LimitをProvider呼出前に適用し、登録有無で公開Responseを変えず、認証失敗だけで恒久lockしない。Challengeはpurpose / Account scopeを持ち15分・単回使用で、使用済み・期限切れ・supersededを復活させない。consumeとSession発行を安全な整合境界で扱う。Google / Magic Link成功後も現在のAccount bindingとStudent利用可否を確認し、新しいRole別Sessionを発行する。Logoutは対象SessionをServer側で即時失効させる。
 
-Open Registrationはverified Google emailまたはMagic Linkで所有確認したemailから新Student / Student Accountを作成できる。Invitation Onlyでは有効な72時間のInvitationなしに新Studentを作らず、Invitation emailとGoogle emailの一致は求めない。再発行は新Tokenで旧Tokenを無効化する。Registration modeは既存StudentのLoginには使わない。削除済みStudentと同じemailの新登録には新しいStudent IDを発行する。
+Open RegistrationはREQ-202適格のverified Google emailまたはMagic Linkで所有確認したemailから新Student / Student Accountを作成できる。Invitation Onlyでは有効な72時間のInvitationなしに新Studentを作らず、Invitation emailとGoogle emailの一致は求めない。再発行は新Tokenで旧Tokenを無効化する。Registration modeは既存StudentのLoginには使わない。削除済みStudentと同じemailの新登録には新しいStudent IDを発行する。
 
 ### 10.2 認可、CSRF、Admin初期化
 

@@ -37,7 +37,7 @@ Rel(operator, recovery_db, "Imports, validates, and prepares cutover", "Operatio
 Rel(app, db, "Reads and writes authoritative business state", "D1 binding")
 Rel(backup_job, db, "Exports consistent recovery artifacts", "D1 operational access")
 Rel(backup_job, backup, "Stores artifacts, manifests, and recovery metadata", "R2 operational access")
-Rel(app, google, "Authenticates users", "HTTPS/OAuth")
+Rel(app, google, "Authenticates users (Student: Gmail or verified Workspace per REQ-202)", "HTTPS/OAuth")
 Rel(app, resend, "Sends email / receives callbacks", "HTTPS")
 Rel(app, turnstile, "Verifies bot-mitigation tokens", "HTTPS")
 
