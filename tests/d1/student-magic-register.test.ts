@@ -1,3 +1,7 @@
+import { settings, signer } from "../integration/student-google-fixture";
+import { StudentGoogleProvider } from "../../src/application/student-google-provider";
+import { GoogleOidc } from "../../src/infrastructure/student-google-oidc";
+import { D1StudentSourceRate } from "../../src/infrastructure/d1-student-auth-rate";
 import { beforeAll, beforeEach, expect, it } from "vitest";
 import { StudentMagicRegister, type MagicRegisterContext } from "../../src/application/student-magic-register";
 import { D1StudentMagicRegisterStore } from "../../src/infrastructure/d1-student-magic-register";
@@ -98,10 +102,16 @@ it.each(["claim first", "consume first"])("prevents delayed Google completion (%
   const callback = async () => new D1StudentGoogleStore(fixed()).execute({
     kind: "code", stateHash: await hashToken(state), preauthHash: browser.preauthHash, redirectUri,
   });
-  if (order === "claim first") expect((await callback()).status).toBe("committed");
+  const claim = order === "claim first" ? await callback() : null;
+  if (order === "claim first") expect(claim).toMatchObject({ status: "committed", kind: "code" });
   expect((await consume()).status).toBe("committed");
   const after = await snapshot();
   expect(after.student_google_flows.map(r => r.superseded_at)).toEqual([null, T, T]);
+  if (claim?.status === "committed" && claim.kind === "code") {
+    expect(await new D1StudentGoogleStore(fixed()).execute({ kind: "terminate", id: claim.id,
+      nonceHash: claim.nonceHash, verifier: claim.verifier, stateHash: await hashToken(state),
+      preauthHash: browser.preauthHash, redirectUri })).toEqual(invalid);
+  }
   expect(await callback()).toEqual(invalid);
   expect(await snapshot()).toEqual(after);
 });
@@ -195,4 +205,36 @@ it.each(["lost", "short", "failed", "removed", "id", "captured_at", "consumed_at
   expect(after.student_magic_challenges[2].consumed_at).toBe(T);
   expect(after.student_auth_preauth).toEqual(before.student_auth_preauth);
   expect(after.command_guards).toEqual([]);
+});
+
+it.each([false, true])("rejects signed third-party email before binding (bound=%s)", async bound => {
+  const fixture = await signer();
+  const { issuer } = settings;
+  if (bound) await sql("INSERT INTO student_google_bindings VALUES ('account',?,'student')").bind(issuer).run();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const id_token = await fixture.sign({ alg: "RS256", kid: "key" }, { iss: issuer, sub: "student",
+      email: "User+tag@example.org", email_verified: true, nonce: state, aud: settings.clientId, iat: now, exp: now + 600 });
+    await sql("UPDATE student_google_flows SET nonce_hash=? WHERE id='flow1'").bind(await hashToken(state)).run();
+    const before = await snapshot();
+    const bindings = await rows("student_google_bindings");
+    const calls: string[] = [];
+    const adapter = new GoogleOidc({ ...settings, redirectUri }, async url => {
+      calls.push(String(url));
+      return Response.json(url === settings.tokenEndpoint ? { id_token } : { keys: [{ ...fixture.key, kid: "key" }] });
+    });
+    const app = new StudentGoogleProvider(new D1StudentSourceRate(fixed()), new D1StudentGoogleStore(fixed()), adapter);
+    expect(await app.callback({ ...sender, preauthHash: browser.preauthHash }, state, "code")).toEqual({
+      status: "terminated", code: "AUTH_FLOW_INVALID",
+    });
+    expect(calls).toEqual([settings.tokenEndpoint, settings.keysEndpoint]);
+    expect(await rows("student_google_bindings")).toEqual(bindings);
+    const after = await snapshot();
+    expect(after.student_auth_rate_events).toHaveLength(before.student_auth_rate_events.length + 1);
+    expect(after).toEqual({ ...before, student_auth_rate_events: after.student_auth_rate_events,
+      student_google_flows: before.student_google_flows.map(row =>
+        row.id === "flow1" ? { ...row, claimed_at: T, code_verifier: null } : row) });
+  } finally {
+    if (bound) await sql("DELETE FROM student_google_bindings WHERE issuer=? AND subject='student'").bind(issuer).run();
+  }
 });

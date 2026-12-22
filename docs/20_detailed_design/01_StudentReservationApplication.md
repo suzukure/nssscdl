@@ -307,7 +307,7 @@ Gate A〜Dの評価責務・検証層分担は [`01_TestPlan.md` §7.1](../40_te
 | --- | --- |
 | Student Auth HTTP Adapter | wire、Cookie、CSRF / Originを検証し、安全なApplication結果だけを返す。Clientの`studentId / accountId / role / providerResult`を受け付けない。 |
 | Student Auth Application Service | Login / Registration / Logoutを制御し、検証済みidentity、既存binding、登録許可をD1 Transaction Portで再照合する。 |
-| Google OIDC Port / Adapter | Server保持のcode verifier / nonce、callback codeから検証済み`{issuer, subject, verifiedEmail}`または§10.8の分類を返す。raw tokenをApplicationへ返さない。 |
+| Google OIDC Port / Adapter | Server保持のcode verifier / nonce hash、callback codeからREQ-202適格の検証済み`{issuer, subject, verifiedEmail}`または§10.8の分類を返す。raw tokenをApplicationへ返さない。 |
 | Magic Link Mail Port / Adapter | Commit済みChallengeの宛先と短期リンクだけを送る。Provider受付／結果不明／失敗を抽象化し、AccountやSessionを作成しない。 |
 | Turnstile Port / Adapter | tokenと信頼する送信元から`verified / rejected / unavailable`を返す。Clientの成功flagを信用しない。 |
 | Auth Transaction Port / D1 Adapter | Rate Limit予約、pre-auth / Challenge、binding、登録、Session発行・失効を同一業務D1で処理する。 |
@@ -371,11 +371,14 @@ Magic LinkのメールURLは設定originの`/student/login/magic#token=<opaque>`
 3. callbackはstate / codeまたはerrorの形を検証し、pre-auth Cookie hashとstate hash、purpose、期限、未claim / 未消費 / 非supersededをPrimaryで照合する。codeとerrorの併存、state欠損／重複、不正Browserは`AUTH_FLOW_INVALID`。callback失敗のProvider messageは使わない。正当に対応するflowだけをD1条件付き更新＋`changes() = 1` CHECK assertで一度claimする。
 4. claim Commit後、Adapterだけがtoken endpointへHTTPS formで`grant_type=authorization_code`、code、同じredirect URI / client ID、保存verifierとServer secretの`client_secret`（client_secret_post）を送る。credentialをauthorization URLへ付けない。D1 Transactionを外部呼出中に保持しない。code交換・Google Loginを自動Retryしない。失敗／応答不明／途中終了のclaimを未使用へ戻さず、利用者はstartから再操作する。
 5. ID tokenの署名（許可algorithmはRS256のみ、Server設定のtrusted issuerの鍵）、issの設定値との完全一致、audへの当該client ID包含、azpがある場合の当該client ID一致（aud複数ならazp必須）、整数exp / iat（`iat <= now < exp`）、nbfがあれば`nbf <= now`、nonce hash一致、非空stable sub、email、`email_verified = true`をAdapterが検証する。鍵取得先をtokenのURL fieldから選ばず、署名未検証claimを使わない。時刻はServer UTC、期限等値を無効とし許容clock skewは0秒とする。access / refresh / ID tokenと不要claimは業務DBへ保存せず処理後破棄する。署名／nonce／claim不成立は認証拒否、鍵取得不能等は利用不能として分ける。
+   署名・上記claim検証後に§10.6の単一正規化を適用し、REQ-202の方式Aを判定する。Gmail以外は検証済みtoken内の有効な非空hdだけを根拠とし、URL指定やメールの見かけからWorkspaceを推定しない。hdは一時利用後に破棄する。不成立は既存bindingを照会せず AUTH_FLOW_INVALID とし、後続UIで存在非開示のMagic Link案内を行う。
 6. 検証済み`{issuer, subject, verifiedEmail}`とServerのflow IDをApplicationへ渡し、§10.7のbindingを実行する。既存Accountならflow消費・bindingの最終再照合・§8.4 Session発行を同じPrimary batchでCommitする。新規ならServer pre-authに登録proofを保存してflowを消費する。proofの期限は元Google flowとpre-authの期限の小さい方で、Sessionはまだ発行しない。
 
 stateを知るだけ、Google成功flag、ClientからPOSTされたID tokenではこのFlowを成立させない。error callbackもvalid state / browser照合後に当該flowを終端化する。callback errorは§10.8の安全なcodeだけを持つ`303 /student/login?error=<code>`とし、code / state / Provider error本文をLocationへ付けない。
 
 #1203の非公開[Application / Port](../../src/application/student-google-flow.ts)は同一Requestで検証済みのpre-auth hash、信頼するplatform IP、Server設定の固定callback URIを使う。start、code、errorはそれぞれ§10.6の同じ `reserveGoogleSource` で独立に予約し、予約Commit確認後だけD1 §9.2の該当batchへ進む。後段の失敗で予約を戻さない。正常Commit応答を確認したstartだけがstate / nonce / S256 challengeとURIを、codeだけがflow ID / verifier / nonce hashとURIをServer内部へ返す。error終端のCommitは認証成功を意味しない。callback codeやProvider error本文はこのPortへ渡さない。
+
+#1217の非公開[Application](../../src/application/student-google-provider.ts)は#1203のCommit後だけ[Adapter](../../src/infrastructure/student-google-oidc.ts)に接続する。Workers標準のFetch互換PortとWeb Cryptoを使い、追加依存なしで固定HTTPS先から公開鍵を取得し、kidに一意に対応するRSA署名鍵で検証する。redirectは禁止。交換と鍵取得にはServer設定の通信期限を適用し、通信断・timeout・応答欠損や矛盾は AUTH_PROVIDER_UNAVAILABLE、明示的なcode拒否（400 invalid_grant）は AUTH_FLOW_INVALID とする。失敗時はD1 §9.2の終端結果を確認し、消去不明なら結果不明を維持する。成功時は同一Request内のpreparedまで。手順6の最終batch（verifier消去を含む）と公開接続は後続。
 
 ### 10.6 Magic Link・悪用防止・配送
 
@@ -407,7 +410,7 @@ Mail AdapterはProvider受理／結果不明／最終失敗を内部で区別し
 
 ### 10.7 Binding・Registration・Session issuance内部Context
 
-Googleは`(issuer, subject)`のStudent bindingを最優先する。既存bindingが停止／削除等で利用不能なら新規登録へfallbackしない。未bindingの場合だけ、一意なActive Studentの同一正規化verified連絡先emailへ自動linkする。既存bindingのStudentとemail一致先が別Studentでもmerge・付替え・連絡先の上書きをしない。未verified emailをlinkに使わない。Magic loginは現在連絡先と同期したStudent Magic login addressを使い、Client emailからActorを直接生成しない。
+§10.5で適格と判定されたGoogleは`(issuer, subject)`のStudent bindingを最優先する。既存bindingが停止／削除等で利用不能なら新規登録へfallbackしない。未bindingの場合だけ、一意なActive Studentの同一正規化verified連絡先emailへ自動linkする。既存bindingのStudentとemail一致先が別Studentでもmerge・付替え・連絡先の上書きをしない。未verified emailをlinkに使わない。Magic loginは現在連絡先と同期したStudent Magic login addressを使い、Client emailからActorを直接生成しない。
 
 登録proofはServer検証済みidentityとその所有確認email、元flow ID / purpose / 期限、pre-auth hash、任意Invitation hashを保持する。Registration GETはこのemailを返し、Clientにemail / subject / roleの編集権を与えない。登録POSTの同じbatchで最新binding／verified連絡先を再読込し、既存一意Accountへ解決できればそちらを利用して重複作成しない。異なるemailのAccount統合は行わず`AUTH_FLOW_INVALID`。同じidentity / emailへの並行登録はUNIQUEとCHECK Guardで一方のみ確定し、Rollback後のPrimary再照合で再操作を案内する。
 
@@ -442,7 +445,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | 設計 | 上位識別子・既存TC | 確認観点 |
 | --- | --- | --- |
 | §10.2〜3・§10.8 | POL-006、REQ-207 / 211、AC-207-002〜003 / AC-211-001〜005、TC-F-207-02〜03 / TC-F-211-02〜03 | Cookie属性・30日等値・非延長、Session/pre-auth CSRF非互換、Origin欠損／null／cross-site、POST Preview適用、失効後401、503でCookie維持、Logoutの両Commit順。 |
-| §10.5・§10.7 | BR-090 / 097 / 121、REQ-202 / 205、AC-202-001〜002 / AC-205-001〜002、TC-F-202-01〜02 / TC-F-205-01〜02 | state／nonce／PKCE不成立・callback replay／wrong Browser、Google取消／障害、同email link、stable binding優先・異email非merge、raw token／不要claim非保存、Admin非昇格。 |
+| §10.5・§10.7 | BR-090 / 097 / 121、REQ-202 / 205、AC-202-001〜002 / AC-205-001〜002、TC-F-202-01〜02 / TC-F-205-01〜02 | state／nonce／PKCE不成立・callback replay／wrong Browser、Google取消／障害、方式Aとhd非保存、同email link、stable binding優先・異email非merge、raw token／不要claim非保存、Admin非昇格。 |
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
@@ -467,7 +470,7 @@ D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加�
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 
-本Issueは文書・PlantUML正本のみで、実Provider通信・対象D1検証・route activationをしない。Googleの設定issuer／endpoint／RS256・鍵取得・client_secret_post・S256対応、Turnstile hostname / action、Resendの受付／結果不明／安全なRetry根拠は実Providerで未検証。これらをProviderが保証するという記述ではなく、Adapterが満たす検証契約とする。設定・互換性を確認できない経路はfail-closedし、外部事実と本契約が矛盾する場合は推測で変更せず人間判断へ戻す。
+非公開の注入試験では実Provider通信・対象D1検証・route activationをしない。Googleの設定issuer／endpoint／RS256・鍵取得・client_secret_post・S256対応、Turnstile hostname / action、Resendの受付／結果不明／安全なRetry根拠は実Providerで未検証。これらをProviderが保証するという記述ではなく、Adapterが満たす検証契約とする。設定・互換性を確認できない経路はfail-closedし、外部事実と本契約が矛盾する場合は推測で変更せず人間判断へ戻す。
 
 #892初回評価のsession CSRF取得先行・未対応preauth fail-closedと非公開compositionの境界は§9.2を参照する。これは本節のProduction認証契約の縮小やAuth flow完了を意味しない。
 

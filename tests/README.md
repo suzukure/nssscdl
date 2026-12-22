@@ -30,6 +30,10 @@ TC-F-203-01〜03 / 207-02〜03 / 209-02 / 211-02〜03のうち、既存生徒の
 | TC-F-203-01〜03 / 210-01〜05 | 再要求時の両purposeの旧未使用行失効、非Gmail宛先、固定期限、送信前の制限と検証順序 |
 | TC-F-209-02 | 共通障害と結果不明の分類、自動再試行なし |
 
+## #1217 生徒Google OIDC（部分証拠）
+
+`unit/student-google-oidc.test.ts` はローカル生成RSA鍵と注入応答で固定URL・交換回数・署名・claim・方式A・安全な失敗分類を確認する。`d1/student-google-flow.test.ts` と `d1/student-magic-register.test.ts` は#1203と同じ隔離AUTH_DBで失敗終端、期限、別Browser、新start / Magicとの競合、Guard、注入Rollbackと応答喪失を扱う。TC-F-202-01 / 205-01のbinding照会前までの部分証拠。実Provider互換性、実D1の確定Rollback通知、Google成功時の最終consume・binding・proof・Session発行、公開HTTP / UIは未証明。
+
 ## #1203 Google flow（部分証拠）
 
 `unit/student-google-flow.test.ts` は独立乱数、canonical hashとS256、固定URI、送信元予約の結果別の後続呼出、prepare / bind、応答の欠損と矛盾、秘密の返却境界を検査する。`d1/student-google-flow.test.ts` は隔離AUTH_DB（0001〜0016）で開始と単回claimの両順、並行開始・code / error競合、旧proof除去、別Browser保持、失敗前後の保存値とGuardを照合する。期限等値は時刻式を固定する。異purpose保存拒否は#1193のDDL試験、claimのpurpose不一致はGuard条件の障害注入で扱う。CHECK失敗後にDB不変を確認して注入する確定Rollback、Commit後の応答喪失・破損は実D1の通知仕様を証明しない。

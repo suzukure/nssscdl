@@ -32,12 +32,15 @@ const invitation = (t: string) => `(SELECT token_hash FROM student_invitations W
 const pending = "preauth_hash = ? AND consumed_at IS NULL AND superseded_at IS NULL";
 const claimable = (t: string) => `${pending} AND state_hash = ? AND purpose = ${purpose}
   AND claimed_at IS NULL AND ${active(t)}`;
+const claimed = (t: string) => `${pending} AND state_hash = ? AND purpose = ${purpose}
+  AND claimed_at BETWEEN created_at AND ${t} AND code_verifier IS NOT NULL AND ${active(t)}`;
 const unknown = { status: "unknown", code: "SERVICE_UNAVAILABLE" } as const;
 const invalid = "AUTH_FLOW_INVALID";
 const integrity = "INTEGRITY_STATE_UNAVAILABLE";
 
 interface Candidate {
   id: string;
+  claimed_at: number | null;
   nonce_hash: string;
   code_verifier: string;
   redirect_uri: string;
@@ -57,12 +60,13 @@ function successful(r: Result) {
 // Read only for planning and for classification after a certified rollback.
 async function inspect(session: Primary, c: GoogleCommand, afterRollback = false) {
   const start = c.kind === "start";
+  const terminating = c.kind === "terminate";
   const query = start
     ? `SELECT ${browser(now)} AS active, ${invitation(now)} AS selected,
         EXISTS (SELECT 1 FROM student_google_flows WHERE id = ? OR state_hash = ?) AS collision`
     : `SELECT ${browser(now)} AS active, f.* FROM (SELECT 1) LEFT JOIN
-        (SELECT id,nonce_hash,code_verifier,redirect_uri,created_at,expires_at,invitation_hash
-         FROM student_google_flows WHERE ${claimable(now)}) f ON 1`;
+        (SELECT id,claimed_at,nonce_hash,code_verifier,redirect_uri,created_at,expires_at,invitation_hash
+         FROM student_google_flows WHERE ${terminating ? claimed(now) : claimable(now)}) f ON 1`;
   const args = start ? [c.preauthHash, c.invitationHash, c.id, c.stateHash] : [c.preauthHash, c.preauthHash, c.stateHash];
   const result = await session.prepare(query).bind(...args).all();
   if (!successful(result) || result.results.length !== 1) throw new Error();
@@ -81,6 +85,8 @@ async function inspect(session: Primary, c: GoogleCommand, afterRollback = false
       row.redirect_uri !== c.redirectUri || !Number.isSafeInteger(row.created_at) ||
       !Number.isSafeInteger(row.expires_at) || row.expires_at !== row.created_at + 600 ||
       !(row.invitation_hash === null || hash(row.invitation_hash))) return { code: integrity } as const;
+  if (terminating && (row.id !== c.id || row.nonce_hash !== c.nonceHash ||
+      row.code_verifier !== c.verifier || !Number.isSafeInteger(row.claimed_at))) return { code: integrity } as const;
   return { flow: row } as const;
 }
 
@@ -141,18 +147,32 @@ function prepare(session: Primary, c: GoogleCommand, guard: string, flow?: Candi
     const exact = `id = ? AND nonce_hash = ? AND redirect_uri = ? AND created_at = ? AND expires_at = ?
       AND invitation_hash IS ?`;
     const values = [flow.id, flow.nonce_hash, c.redirectUri, flow.created_at, flow.expires_at, flow.invitation_hash];
-    const match = `${claimable("captured_at")} AND ${exact} AND code_verifier = ?`;
-    const args = [b, c.stateHash, ...values, flow.code_verifier];
-    plan.push(
-      check(`${browser("captured_at")} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${match})`, b, ...args),
-      sql(`UPDATE student_google_flows SET claimed_at = ${t}${c.kind === "error" ? ", code_verifier = NULL" : ""}
-        WHERE id = ? AND ${pending} AND state_hash = ? AND purpose = ${purpose} AND claimed_at IS NULL`,
-      guard, flow.id, b, c.stateHash),
-      check("changes() = 1"),
-      check(`${browser(now)} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${pending}
-        AND state_hash = ? AND purpose = ${purpose} AND claimed_at = captured_at AND captured_at <= ${now} AND ${active(now)}
-        AND ${exact} AND code_verifier IS ?)`, b, b, c.stateHash, ...values, c.kind === "error" ? null : flow.code_verifier),
-    );
+    if (c.kind === "terminate") {
+      const target = `${pending} AND state_hash = ? AND purpose = ${purpose} AND ${exact} AND claimed_at = ?`;
+      const params = [b, c.stateHash, ...values, flow.claimed_at];
+      plan.push(
+        check(`${browser("captured_at")} AND EXISTS (SELECT 1 FROM student_google_flows
+          WHERE ${target} AND claimed_at BETWEEN created_at AND captured_at AND ${active("captured_at")}
+          AND code_verifier = ?)`, b, ...params, c.verifier),
+        sql(`UPDATE student_google_flows SET code_verifier = NULL WHERE ${target} AND code_verifier = ?`,
+          ...params, c.verifier),
+        check(`changes() = 1 AND ${browser(now)} AND EXISTS (SELECT 1 FROM student_google_flows
+          WHERE ${target} AND claimed_at <= ${now} AND ${active(now)} AND code_verifier IS NULL)`, b, ...params),
+      );
+    } else {
+      const match = `${claimable("captured_at")} AND ${exact} AND code_verifier = ?`;
+      const args = [b, c.stateHash, ...values, flow.code_verifier];
+      plan.push(
+        check(`${browser("captured_at")} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${match})`, b, ...args),
+        sql(`UPDATE student_google_flows SET claimed_at = ${t}${c.kind === "error" ? ", code_verifier = NULL" : ""}
+          WHERE id = ? AND ${pending} AND state_hash = ? AND purpose = ${purpose} AND claimed_at IS NULL`,
+        guard, flow.id, b, c.stateHash),
+        check("changes() = 1"),
+        check(`${browser(now)} AND EXISTS (SELECT 1 FROM student_google_flows WHERE ${pending}
+          AND state_hash = ? AND purpose = ${purpose} AND claimed_at = captured_at AND captured_at <= ${now} AND ${active(now)}
+          AND ${exact} AND code_verifier IS ?)`, b, b, c.stateHash, ...values, c.kind === "error" ? null : flow.code_verifier),
+      );
+    }
   }
   plan.push(sql("SELECT id,ok FROM command_guards WHERE id = ?", guard),
     sql("DELETE FROM command_guards WHERE id = ?", guard));

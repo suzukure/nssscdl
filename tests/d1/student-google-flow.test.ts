@@ -1,3 +1,4 @@
+import { StudentGoogleProvider } from "../../src/application/student-google-provider";
 import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, expect, it } from "vitest";
@@ -324,3 +325,66 @@ it("leaves other flows and proofs alone on error", async () => {
     ...before.flows.slice(0, -1), { ...before.flows.at(-1), claimed_at: T + 1, code_verifier: null },
   ] });
 });
+
+it.each(["invalid", "lost", "rollback", "expired", "replacement", "other", "prepared"])(
+  "isolates the claimed flow after exchange (%s)", async mode => {
+    await history();
+    const s = await start();
+    const before = await snapshot();
+    let exchanges = 0;
+    let batches = 0;
+    let reads = 0;
+    let replacement;
+    const store = new D1StudentGoogleStore({ withSession(constraint) {
+      reads++;
+      const session = fixed(T + (exchanges && mode === "expired" ? 600 : 1)).withSession(constraint);
+      return {
+        prepare: session.prepare,
+        async batch(plan) {
+          batches++;
+          if (exchanges && mode === "rollback") {
+            const prior = await snapshot();
+            try {
+              await session.batch([...plan, session.prepare("INSERT INTO command_guards VALUES ('bad',1,'{}',0)")]);
+            } catch (error) {
+              if (/CHECK/.test(String(error)) && JSON.stringify(prior) === JSON.stringify(await snapshot())) {
+                throw new ConfirmedGoogleRollback();
+              }
+              throw error;
+            }
+            throw new Error();
+          }
+          const results = await session.batch(plan);
+          if (exchanges && mode === "lost") throw new Error();
+          return results;
+        },
+      };
+    } });
+    const app = new StudentGoogleProvider(new D1StudentSourceRate(fixed(T + 1)), store, {
+      redirectUri: uri, authorization: () => "",
+      async exchange() {
+        exchanges++;
+        if (mode === "replacement") {
+          await start(service(T + 2));
+          replacement = await snapshot();
+        }
+        if (mode === "prepared") return { identity: { issuer: "issuer", subject: "s",
+          verifiedEmail: { email: "a@gmail.com", emailKey: "a@gmail.com" } } };
+        return { code: "AUTH_FLOW_INVALID" };
+      },
+    });
+    const result = await app.callback(mode === "other" ? other : browser, s.state, "code");
+    expect(exchanges).toBe(mode === "other" ? 0 : 1);
+    expect(batches).toBe(mode === "other" ? 0 : ["invalid", "lost", "rollback"].includes(mode) ? 2 : 1);
+    expect(reads).toBe(mode === "rollback" ? 3 : ["other", "prepared"].includes(mode) ? 1 : 2);
+    expect(await events()).toHaveLength(mode === "replacement" ? 3 : 2);
+    if (mode === "prepared") expect(result.status).toBe("prepared");
+    else expect(result).toEqual(mode === "lost" ? unknown :
+      mode === "rollback" ? { status: "rolled-back", code: "INTEGRITY_STATE_UNAVAILABLE" } :
+      mode === "invalid" ? { status: "terminated", code: "AUTH_FLOW_INVALID" } : invalid);
+    const last = before.flows.at(-1)!;
+    expect(await snapshot()).toEqual(mode === "other" ? before : replacement ?? {
+      ...before, flows: [...before.flows.slice(0, -1), { ...last, claimed_at: T + 1,
+        code_verifier: ["lost", "invalid"].includes(mode) ? null : last.code_verifier }],
+    });
+  });

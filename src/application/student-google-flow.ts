@@ -14,6 +14,7 @@ interface Binding {
 
 export type GoogleCommand = Binding & (
   | { kind: "start"; id: string; nonceHash: string; verifier: string; invitationHash: string | null }
+  | { kind: "terminate"; id: string; nonceHash: string; verifier: string }
   | { kind: "code" | "error" }
 );
 
@@ -23,6 +24,7 @@ export type GoogleFailure = {
 };
 
 export type GoogleCommit =
+  | { status: "committed"; kind: "terminate" }
   | { status: "committed"; kind: "start" }
   | { status: "committed"; kind: "error" }
   | { status: "committed"; kind: "code"; id: string; nonceHash: string; verifier: string; redirectUri: string };
@@ -32,7 +34,7 @@ export interface StudentGoogleStore {
 }
 
 type Outcome = GoogleFailure | { status: "limited"; retryAfter: number } |
-  Exclude<GoogleCommit, { kind: "start" }> |
+  Exclude<GoogleCommit, { kind: "start" | "terminate" }> |
   { status: "committed"; kind: "start"; state: string; nonce: string; challenge: string; redirectUri: string };
 
 const unavailable = { status: "not-started", code: "SERVICE_UNAVAILABLE" } as const;
