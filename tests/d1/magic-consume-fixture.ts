@@ -66,8 +66,8 @@ export async function seed() {
     sql("UPDATE student_google_flows SET state_hash=? WHERE id='flow1'").bind(await hashToken(state)),
   ]);
 }
-export async function issue(address = email, invitationToken?: string) {
-  const source = fixed();
+export async function issue(address = email, invitationToken?: string, t = T) {
+  const source = fixed(t);
   const result = await new StudentMagicRequest(new D1StudentSourceRate(source), { verify: async () => "verified" },
     new D1StudentMagicStore(source)).request(sender, { email: address, invitationToken, turnstileToken: "stub" });
   if (result.status !== "committed") throw new Error("Challenge missing");

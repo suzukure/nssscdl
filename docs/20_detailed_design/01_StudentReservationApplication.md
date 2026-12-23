@@ -311,6 +311,7 @@ Gate A〜Dの評価責務・検証層分担は [`01_TestPlan.md` §7.1](../40_te
 | Magic Link Mail Port / Adapter | Commit済みChallengeの宛先と短期リンクだけを送る。Provider受付／結果不明／失敗を抽象化し、AccountやSessionを作成しない。 |
 | Turnstile Port / Adapter | tokenと信頼する送信元から`verified / rejected / unavailable`を返す。Clientの成功flagを信用しない。 |
 | Auth Transaction Port / D1 Adapter | Rate Limit予約、pre-auth / Challenge、binding、登録、Session発行・失効を同一業務D1で処理する。 |
+| Magic Preview Read Port / D1 Adapter | 現在のpre-authとMagic ChallengeをPrimaryで読み、確認用emailまたは安全な失敗分類を返す。 |
 | Student Session / Authorization Guard | §2およびD1 §8.3のRequest解決を担当する。Auth成功のResponseを次Requestの認可ticketにしない。 |
 
 外部credential、endpoint、client ID、canonical Application originは環境ごとにServer設定から与え、Request Host / forwarded header / Client redirect URLから作らない。未設定・環境不一致は503でfail-closedする。Provider設定変更・Secrets投入は本Issueでは行わない。Google / Turnstile / Resendの実Provider compatibilityは§10.10の未検証事項とし、Adapter実装で公式契約を確認する。
@@ -342,7 +343,7 @@ CSRF取得GETは設定originと一致するOrigin、またはOrigin欠損かつ`
 
 #896の非公開session branchは§9.2の限定実装とする。Fetch Metadataが明示された場合は`same-origin`以外を403で拒否し、HTTPS / canonical設定originとRequest URLの不一致・設定異常は既存503、exact Method / Path・Query / body条件の不成立は400とする。成功・失敗とも本節のno-store / no-referrerと§10.2のCookie規則を適用し、既存unsafe POSTの検証契約は変更しない。preauth-only / Cookieなしも401であり、上記Production preauth契約の実装・公開を意味しない。
 
-`POST / PUT / PATCH / DELETE`等、GET / HEAD / OPTIONS以外の全Student Cookie利用Request（業務QueryのPOST Previewを含む）では、設定originとの完全一致Originと`X-CSRF-Token`を必須とする。tokenはcanonical形式を検査してconstant-time比較する。`Sec-Fetch-Site`が存在してsame-origin以外なら拒否する。Originのsuffix一致、Referer fallback、Host由来allowlistを使わない。認証済み業務操作はSession検証→CSRF→業務認可、匿名Login開始・Magic要求／consume・登録はpre-auth検証→CSRFの順とする。Google callback GETはこのheader検証の例外で、§10.5のstate / nonce / PKCE / browser bindingを必須とする。Magic Link bearerはpre-auth CSRFを置き換えない。OPTIONS / HEAD / GETでSession発行・Logout・Magic consumeを実行しない（検証済みGoogle callbackだけは別契約）。
+`POST / PUT / PATCH / DELETE`等、GET / HEAD / OPTIONS以外の全Student Cookie利用Request（業務QueryのPOST Previewを含む）では、設定originとの完全一致Originと`X-CSRF-Token`を必須とする。tokenはcanonical形式を検査してconstant-time比較する。`Sec-Fetch-Site`が存在してsame-origin以外なら拒否する。Originのsuffix一致、Referer fallback、Host由来allowlistを使わない。認証済み業務操作はSession検証→CSRF→業務認可、匿名Login開始・Magic要求／preview／consume・登録はpre-auth検証→CSRFの順とする。Google callback GETはこのheader検証の例外で、§10.5のstate / nonce / PKCE / browser bindingを必須とする。Magic Link bearerはpre-auth CSRFを置き換えない。OPTIONS / HEAD / GETでSession発行・Logout・Magic consumeを実行しない（検証済みGoogle callbackだけは別契約）。
 
 ### 10.4 EndpointとUI wire
 
@@ -360,7 +361,7 @@ CSRF取得GETは設定originと一致するOrigin、またはOrigin欠損かつ`
 | `POST /api/auth/student/registration` | `{name: string}`、pre-auth CSRF | Session Cookie + `201 {"next":"student"}`。nameはtrim後1〜100 Unicode code point、制御文字不可。本人識別根拠にはしない。 |
 | `POST /api/auth/student/logout` | `{}`、Session CSRF | 当該Session失効Commit + Cookie除去、`204`。 |
 
-Magic LinkのメールURLは設定originの`/student/login/magic#token=<opaque>`とする。UIはfragmentをmemoryへ取り込んで直ちに`history.replaceState`でURLから除去し、外部resourceを読まず、preview POSTで有効Challengeの認証先emailを表示し、「このメールで認証する」確認操作後にだけconsume POSTを送る。previewは期限／purpose／未消費／非supersededをPrimaryで検証し、Account IDや登録有無を返さず、consume時には同じ条件を再検証する。メールscannerのGETでは認証しない。要求元Browserへbindingせず別Browserで受け取れるが、consume先Browserの新しいpre-auth CSRFを必要とする。Invitation入口も`/student/login#invitation=<opaque>`で同じURL除去を行い、選んだGoogle start / Magic requestへだけ渡す。Invitationのメール送信／管理EndpointとAdmin認証は別責務。
+Magic LinkのメールURLは設定originの`/student/login/magic#token=<opaque>`とする。UIはfragmentをmemoryへ取り込んで直ちに`history.replaceState`でURLから除去し、外部resourceを読まず、preview POSTで有効Challengeの認証先emailを表示し、「このメールで認証する」確認操作後にだけconsume POSTを送る。previewとconsumeはそれぞれリンクを開いたBrowserの§10.3のpre-auth CSRF検証を必要とする。要求元Browserへのbindingは設けない。previewの照合と返却値は§10.6、consumeの再照合はD1 §9.2に従う。メールscannerのGETでは認証しない。Invitation入口も`/student/login#invitation=<opaque>`で同じURL除去を行い、選んだGoogle start / Magic requestへだけ渡す。Invitationのメール送信／管理EndpointとAdmin認証は別責務。
 
 同BrowserではGoogle start / Magic consumeでpre-auth内の古い登録proofをsupersedeする。Magic consumeは同じbatchで当該Browserの未完了Google flow（claimedを含む）もsupersedeし、遅れて戻るGoogle callbackが新proofを上書きしない。既存Student Sessionを持つBrowserは匿名認証flow開始前にLogoutを完了する。匿名Endpointへ有効Student Sessionを併送した場合は`AUTH_FLOW_INVALID`を返し、Account切替・統合を暗黙に行わない。
 
@@ -402,6 +403,8 @@ requestの順序はwire / pre-auth CSRF / Origin→送信元Rate Limit→Turnsti
 
 Challenge tokenはSessionと独立した32 byte乱数（canonical base64url 43文字）。DBはASCII tokenのSHA-256 lowercase hexだけを保存し、`purpose = student_magic_login | student_magic_register`、Student scope、正規化配送先、既存ならaccount IDと現在login address、任意Invitation hash、D1発行時刻と900秒期限をbindingする。新要求は同じ宛先・Student scopeの古い未使用Magic Challengeをpurposeに関係なくsupersedeし、Google / Invitation / メール変更purposeを失効させない。
 
+#1223の非公開[Application / Port](../../src/application/student-magic-preview.ts)は、現在のRequestでServerが検証したpre-auth hashとMagic bearerを別々に受ける。既存のcanonical検査後にbearerをhash化し、両hashをD1 §9.2の一度のPrimary読取りに渡す。両purposeの有効Challengeから確認用の保存配送先だけを `{email}` で返す。previewは読取り専用で、認証・登録・Account利用可否を確定しない。表示結果はconsumeの入力や許可根拠に使わない。失敗は§10.8に従う。
+
 consumeはtoken hash、purpose、`created_at <= T < expires_at`、未消費／非supersededを同じPrimary batchでassertする。login purposeは保存accountと現在Magic login addressの一致もassertし、メール変更後の旧リンクで認証しない。Challenge消費・binding／利用可否Guard・Session発行を同じbatchに合成する。register purposeは新規所有確認proofを現在Browserのpre-authへ保存しChallengeを消費する。proof期限は元Challengeとpre-authの期限の小さい方で延長しない。未知／期限切れ／使用済み／superseded／purpose不一致はいずれも`AUTH_FLOW_INVALID`とし、Tokenを復活・別purposeへ転用しない。
 
 #1212の非公開[Application / Port](../../src/application/student-magic-login.ts)は既存Login専用。現在のRequestでServerが検証したpre-auth hashと、同Browserの失効対象として特定済みの旧Sessionのid / hash（対象なしならnull）を、Magic bearerと分けて受ける。§10.7の発行ContextはD1 §9.2でChallenge hash・purposeとAccount・roleから組み立て、単独発行口を設けない。正常Commitを確認した場合だけ新Session tokenと期限を当該Request内に返す。結果不明時は再発行しない。匿名unsafeのSession併送判断は§10.10に残す。
@@ -438,6 +441,8 @@ Session issuanceへ渡す内部型は`{accountId, roleScope: "student", sourceFl
 
 不正JSON等は既存`INVALID_REQUEST`、D1 / Turnstile障害・環境Gateは既存`SERVICE_UNAVAILABLE`（代替経路が必ず解決するとは案内しない）、永続化Invariant異常は既存`INTEGRITY_STATE_UNAVAILABLE`。Mail障害だけはrequestの202へ隠蔽し内部観測する。code検証不成立／Google利用者取消は`AUTH_FLOW_INVALID`、Google利用不能は`AUTH_PROVIDER_UNAVAILABLE`へAdapterで分類する。HTTP status／生Provider文字列だけからAccount状態や原因を推測しない。
 
+非公開Magic previewは不正形式・未知・期間外・消費済み・superseded・対象外purpose・pre-auth不成立を共通の `AUTH_FLOW_INVALID` で返す。Server Context不正・hash処理失敗・読取り不能／応答不正は `SERVICE_UNAVAILABLE`、D1 §9.2で検出した保存値の不整合は `INTEGRITY_STATE_UNAVAILABLE` とする。全失敗でemailや内部材料を返さず、同一Request内で再試行しない。
+
 Google検証成功後、最終consumeが未実行または確定Rollbackの場合だけ、D1 §9.2の同一有効claim限定のverifier消去を最大1回試行する。消去の正常Commitを確認できれば元の最終consume失敗分類を保持し、終端不成立が確定すれば終端の安全な分類を返す。終端結果不明はcallback全体を `unknown / SERVICE_UNAVAILABLE` とし、元の最終consume確定失敗は内部で区別する。最終consume自体の結果不明では追加終端・Primary再照合を行わない。いずれも再交換・最終consume再試行・Session/proof再発行を行わず、先行claimとRate Limitの正常Commitは維持する。
 
 #1221の登録確定は未実行・確定Rollback・結果不明を区別する。独立した根拠でRollbackが確定した場合だけPrimaryを一度再照合して分類し、登録候補の切替えや再実行を行わない。結果不明では追加の読取・書込み・成功材料の返却を行わない。先行するproof発行・元flow消費・Rate LimitのCommitは維持する。
@@ -457,6 +462,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
+
+#1223の[Magic preview部分証拠](../../tests/README.md#1223-magic-preview部分証拠)は§10.3〜4・§10.6〜8の別Browser、両purposeの読取りと失敗分類、状態不変、明示consumeでの再照合を扱う。
 
 #1221の[共通登録確定部分証拠](../../tests/README.md#1221-googlemagic共通の登録確定部分証拠)は§10.7〜8の最新本人解決、登録許可、単一Commitと失敗分類を扱う。
 
@@ -478,7 +485,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行、mode provisioning、Magic preview、Registration GETおよび公開登録の接続は後続実装とする。#1221の招待消費と共通登録確定は非公開Portまで。Googleの非公開実装は#1203のstart / claim、#1217のProvider検証・失敗終端、#1219の最終consumeと確定失敗終端まで。途中終了・消去不能・消去結果不明の期限CleanupはD1 §9.3を参照する。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行、mode provisioning、Magic previewのHTTP／UI接続、Registration GETおよび公開登録の接続は後続実装とする。#1223のMagic previewは非公開の読取りPortまで。#1221の招待消費と共通登録確定は非公開Portまで。Googleの非公開実装は#1203のstart / claim、#1217のProvider検証・失敗終端、#1219の最終consumeと確定失敗終端まで。途中終了・消去不能・消去結果不明の期限CleanupはD1 §9.3を参照する。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 

@@ -1,5 +1,11 @@
 # Tests
 
+## #1223 Magic preview（部分証拠）
+
+`unit/student-magic-preview.test.ts` はcanonical bearerと現在Requestの入力、Primary単回読取り、成功材料の限定、暗号処理失敗と読取り応答異常を検査する。`d1/student-magic-preview.test.ts` は既存の `magic-consume-fixture` と隔離AUTH_DB（0001〜0016）で、実Magic request由来の両purpose、Non-Gmail、別Browser、期限境界、不成立・読取り不能・保存値不整合を扱う。
+
+成功・反復・拒否前後でChallenge、pre-auth、proof、Session、Google flow、Invitation、Rate Limit等の行を比較する。明示consumeは保存状態が有効な場合に成立し、preview後の再要求・別Browserでの消費・期限到達後は旧Challengeを拒否する。対応する既存AC / TCは[要求－テスト トレーサビリティ](../docs/40_test/04_RequirementsTestTraceability.md#1-方針)を参照する。公開HTTP／Cookie／UI、scannerを含む実Browser、公開応答・時間傾向によるEnumeration防止、実D1 §8.6、既存TC全体の合格は別の検証範囲。
+
 ## #1221 Google／Magic共通の登録確定（部分証拠）
 
 `unit/student-registration-confirm.test.ts` は氏名のUnicode境界、同一Requestの内部Context、Session材料の照合と失敗時の単回呼出を扱う。`d1/student-registration-confirm.test.ts` は既存の `magic-consume-fixture` と隔離AUTH_DB（0001〜0016）で、実Magic request / registerと実Google flow / 注入Provider / consumeのproofを共通登録確定へ渡す。既存のSession Guardで発行結果を読み戻す。
