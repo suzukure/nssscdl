@@ -157,7 +157,7 @@ else Valid new identity
   UI -> HTTP: POST registration {name} + Origin / pre-auth CSRF
   HTTP -> App: Name plus same-request verified Browser context
   App -> D1: First-primary candidate read for current proof/source and identity
-  group #1221 private guarded batch
+  group Private guarded batch (Issue 1221)
     App -> D1: Capture T and read set, assert proof/source/deadlines and latest identity
     alt Existing Account
       D1 -> D1: Stable Google binding first, otherwise verified contact; INSERT needed binding only
