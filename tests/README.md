@@ -1,5 +1,13 @@
 # Tests
 
+## #1221 Google／Magic共通の登録確定（部分証拠）
+
+`unit/student-registration-confirm.test.ts` は氏名のUnicode境界、同一Requestの内部Context、Session材料の照合と失敗時の単回呼出を扱う。`d1/student-registration-confirm.test.ts` は既存の `magic-consume-fixture` と隔離AUTH_DB（0001〜0016）で、実Magic request / registerと実Google flow / 注入Provider / consumeのproofを共通登録確定へ渡す。既存のSession Guardで発行結果を読み戻す。
+
+両sourceのOpen／Invitation Only、既存Accountへの接続とstable binding優先、元招待と所有確認メールの分離、占有連絡先・一意性解放、proofと元flowの対応、期限・競合を確認する。新規・既存接続の途中／全書込み後のRollback、Commit後の応答喪失と不正receiptは、独立したDB readbackと呼出回数で検証する。確定Rollbackは隔離fixtureの判定に限られ、実D1通知・D1 §8.6の対象環境検証は残る。
+
+既存AC / TCへの対応は[要求－テスト トレーサビリティ](../docs/40_test/04_RequirementsTestTraceability.md#1-方針)を参照する。公開HTTP / Cookie / UI、実Provider、既存TC全体の合格、親受入・Releaseは別の検証範囲。
+
 ## #1219 Google最終consume（部分証拠）
 
 `unit/student-google-consume.test.ts` と `unit/student-google-oidc.test.ts` は同一claimへの検証済みidentityの引渡し、成功材料の境界、最終consumeとverifier消去の分類・呼出回数を検査する。`d1/student-google-consume.test.ts` は既存の隔離AUTH_DB（0001〜0016）で実claimと注入Providerを接続し、stable binding優先、安全なlink、排他的なSession / proof発行、旧Session対象、FK順とsource保持、期限、競合、途中Rollback、応答喪失、同一claim限定の消去をreadbackで照合する。

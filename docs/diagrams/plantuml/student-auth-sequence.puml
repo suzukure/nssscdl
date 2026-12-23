@@ -155,11 +155,28 @@ else Valid new identity
   HTTP --> UI: 200 Server-verified email
   Student -> UI: Enter name and confirm
   UI -> HTTP: POST registration {name} + Origin / pre-auth CSRF
-  HTTP -> App: Server proof only; no client identity / role
-  App -> D1: Recheck binding; for NEW Student recheck current mode and Invitation
-  D1 -> D1: One batch: proof / Invitation consume, Student / Account / binding, Session guards
-  D1 --> App: Commit OR all-or-nothing rollback
-  HTTP --> UI: 201 + NEW Session Cookie OR safe error
+  HTTP -> App: Name plus same-request verified Browser context
+  App -> D1: First-primary candidate read for current proof/source and identity
+  group #1221 private guarded batch
+    App -> D1: Capture T and read set, assert proof/source/deadlines and latest identity
+    alt Existing Account
+      D1 -> D1: Stable Google binding first, otherwise verified contact; INSERT needed binding only
+    else New Student
+      D1 -> D1: Assert current mode; consume original Invitation only in Invitation Only
+      D1 -> D1: Create Student, access, Account, contact and applicable Google binding
+    end
+    D1 -> D1: Assert issuance; delete proof, issue Session and revoke identified old Session
+    D1 -> D1: Reassert source and deadlines; delete Google flows before pre-auth
+    D1 -> D1: Recheck absence, deadlines and issuance, return receipts and remove Guard
+  end
+  alt All Commit receipts confirmed
+    D1 --> App: Confirmed Student Session
+    App --> HTTP: Internal token and expiry
+    HTTP --> UI: 201 + NEW Session Cookie (future HTTP integration)
+  else No confirmed success
+    D1 --> App: Safe classification; Primary reread only on independently confirmed rollback
+    App --> HTTP: Safe failure without token or retry
+  end
 else Invalid / unavailable
   App --> HTTP: Stable safe Application Error
   HTTP --> UI: Safe JSON or fixed Google failure redirect; no raw error / token

@@ -52,7 +52,7 @@ Invitation ───── AuthChallenge (new Student registration)
 
 `AuthMethod` はGoogleのstable subject / verified emailまたはMagic Link login addressをAccountへ明示的にbindingする。Student連絡先メールとGoogle identityのemailは別概念とする。`Session` はAccount / Role scope、期限、失効状態を保持し、Browserのopaque tokenからServer側で解決する。`AuthChallenge` はpurpose / Account scopeを持つ単回TokenでありSessionではない。Invitationは72時間の登録許可で、再発行時は旧Tokenを無効化する。Tokenの期限・使用済み・supersededをCleanup遅延によって有効扱いに戻さない。
 
-StudentのGoogle経路ではREQ-202を満たす場合だけ所有確認済みとし、hdを保存しない。Open Registrationでは所有確認済みemailから新Student / StudentAccountを作成できる。Invitation Onlyでの新Student作成には有効なInvitationを要し、Invitation emailとGoogle emailの一致は必須としない。既存Active Studentの一意なverified emailは`REQ-205`のlinkへ進め、異なるemailの既存Accountを自動mergeしない。削除済みStudentのIDや履歴へ再接続しない。Registration modeは既存StudentのLogin可否に影響しない。
+StudentのGoogle経路ではREQ-202を満たす場合だけ所有確認済みとし、hdを保存しない。Open Registrationでは所有確認済みemailから新Student / StudentAccountを作成できる。Invitation Onlyでの新Student作成には有効なInvitationを要し、Invitation emailとGoogle emailの一致は必須としない。既存Active Studentの一意なverified emailは`REQ-205`のlinkへ進め、異なるemailの既存Accountを自動mergeしない。削除済みStudentのIDや履歴へ再接続しない。Registration modeは既存StudentのLogin可否に影響しない。proof・招待消費とAccount・Session発行の原子的な保存境界は [詳細設計D1 §9.2](../20_detailed_design/02_StudentReservationD1.md#92-原子的flowbindingsession発行) を参照する。
 
 `PendingContactEmailChange` はStudentあたりactive最大1件で、新規開始は旧Pendingをsupersedeする。確認完了までは旧連絡先を維持し、成功時はStudentの連絡先とMagic Link login addressを新verified emailへ同期する。Google Auth Methodのbindingは変更しない。確認時Guardと通知境界は `06_APIOverview.md` §18、Transaction競合は `05_BookingAndConcurrency.md` を正とする。
 

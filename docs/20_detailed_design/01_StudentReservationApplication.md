@@ -406,7 +406,7 @@ consumeはtoken hash、purpose、`created_at <= T < expires_at`、未消費／�
 
 #1212の非公開[Application / Port](../../src/application/student-magic-login.ts)は既存Login専用。現在のRequestでServerが検証したpre-auth hashと、同Browserの失効対象として特定済みの旧Sessionのid / hash（対象なしならnull）を、Magic bearerと分けて受ける。§10.7の発行ContextはD1 §9.2でChallenge hash・purposeとAccount・roleから組み立て、単独発行口を設けない。正常Commitを確認した場合だけ新Session tokenと期限を当該Request内に返す。結果不明時は再発行しない。匿名unsafeのSession併送判断は§10.10に残す。
 
-#1215の非公開[Application / Port](../../src/application/student-magic-register.ts)はregister専用。現在のRequestでServerが検証したpre-auth hashとMagic bearerを分けて受け、両hashだけをD1 §9.2へ渡す。正常Commitを確認した当該Requestにだけ所有確認の成功を返す。proofはServer内に保持し、Actor・Session・登録許可を生成しない。§10.7の登録確定と§10.10のSession併送判断は後続に残す。
+#1215の非公開[Application / Port](../../src/application/student-magic-register.ts)はregister専用。現在のRequestでServerが検証したpre-auth hashとMagic bearerを分けて受け、両hashだけをD1 §9.2へ渡す。正常Commitを確認した当該Requestにだけ所有確認の成功を返す。proofはServer内に保持し、Actor・Session・登録許可を生成しない。登録確定は§10.7、HTTPのSession併送判断は§10.10を参照する。
 
 Mail AdapterはProvider受理／結果不明／最終失敗を内部で区別し、公開202にProvider message IDを出さない。安全かつ冪等と公式契約で確認した一時障害だけREQ-912の最大3回・exponential backoff / Retry-Afterを適用できる。受理後・結果不明・Permanent Errorを盲目的再送せず、未検証なら自動Retryしない。生tokenは送信処理memoryだけに置き、永続outboxや通常予約通知へ入れず処理終了時に破棄する。Magic配送失敗は通常Dashboard／管理者手動再送対象外とする。
 
@@ -421,6 +421,8 @@ Mail AdapterはProvider受理／結果不明／最終失敗を内部で区別し
 新規の場合は新しいStudent ID / Account ID、active lifecycle、SecurityAccess active、氏名とverified連絡先、Student専用AuthMethodを同じbatchで作成する。削除済みの同emailは個人情報削除・匿名化完了と一意性解放後だけ再利用し、旧ID／履歴／Sessionへ再接続しない。proof消費、必要な招待消費、binding、§8.4 Session発行のどれかが不成立なら全Rollbackする。
 
 Session issuanceへ渡す内部型は`{accountId, roleScope: "student", sourceFlowId, sourcePurpose}`とする。`accountId`は同じbatchで作成または既存bindingから解決した`student_accounts.id`、残りはServer永続flowから得る。Account IDだけのClient入力やProvider tokenを受け付けない。発行AdapterはD1 §8.4のpredicateを初期／最終assertし、flow消費／binding再照合も同じ成功境界で確認する。以後の業務Request ContextはD1 §8.3の`session_id / token_hash / student_id`へ収束し、source flowを認可ticketに使わない。
+
+#1221の非公開[Application / Port](../../src/application/student-registration-confirm.ts)は入力の氏名を検証し、同一RequestでServerが検証済みのpre-auth hashと特定済み旧Session id / hashを別の内部Contextから受ける。Google・Magic双方の既存proofをD1 §9.2で登録確定へ接続する。新Sessionのtokenと固定期限はbatch応答をすべて照合した場合だけ内部返却する。
 
 ### 10.8 Error・失効・Logout
 
@@ -438,6 +440,8 @@ Session issuanceへ渡す内部型は`{accountId, roleScope: "student", sourceFl
 
 Google検証成功後、最終consumeが未実行または確定Rollbackの場合だけ、D1 §9.2の同一有効claim限定のverifier消去を最大1回試行する。消去の正常Commitを確認できれば元の最終consume失敗分類を保持し、終端不成立が確定すれば終端の安全な分類を返す。終端結果不明はcallback全体を `unknown / SERVICE_UNAVAILABLE` とし、元の最終consume確定失敗は内部で区別する。最終consume自体の結果不明では追加終端・Primary再照合を行わない。いずれも再交換・最終consume再試行・Session/proof再発行を行わず、先行claimとRate Limitの正常Commitは維持する。
 
+#1221の登録確定は未実行・確定Rollback・結果不明を区別する。独立した根拠でRollbackが確定した場合だけPrimaryを一度再照合して分類し、登録候補の切替えや再実行を行わない。結果不明では追加の読取・書込み・成功材料の返却を行わない。先行するproof発行・元flow消費・Rate LimitのCommitは維持する。
+
 業務RequestはD1 §8.3の順序で、欠損／未知／失効／期限切れ／停止／削除は401 `UNAUTHENTICATED`、有効な認証済みSessionに操作権限がない場合だけ403 `FORBIDDEN`、判定不能は503とする。Student専用Cookieに未知tokenやAdmin tokenを入れた場合はStudent lookup不存在の401であり、Admin認証が成功したことにしない。停止・解除後の古いSessionを403のために復活させない。
 
 Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該id / hashを失効させ、同じbatchの最終assertで失効を確認する。並行Logout／停止ですでに失効していれば非復活を保ったまま204、他Sessionは失効させない。Request開始時から未知／失効Sessionの場合は401とCookie除去（Logout成功とは表示しない）。batch／再照合が失敗・応答不明なら503として成功を推測せず、Server失効確認後にだけCookieを除去する。
@@ -453,6 +457,8 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 | §10.6 | BR-094〜095 / 114、REQ-203 / 210、AC-203-001〜004 / AC-210-001〜007、TC-F-203-01〜03 / TC-F-210-01〜06 | 900秒等値、single-use／supersede／purpose、scanner GET無変更、別Browser consume、メール変更後旧リンク拒否、Rate Limit並行予約、Turnstile / Provider呼出順、登録済／未登録／停止／配送失敗の公開応答と時間傾向の同等性。 |
 | §10.7 | BR-091 / 096 / 127、REQ-201 / 204 / 319、AC-201-001〜003 / AC-204-001〜003 / AC-319-001、TC-F-201-01〜02 / TC-F-204-01〜03 / TC-F-319-01 | 登録mode再検証、招待72時間等値／再発行、Google異email許可、既存Login不変、並行登録、一意性・削除後新ID、proof／招待／Sessionの全Rollback。 |
 | §10.1・§10.8 | POL-007 / 014、REQ-209 / 912 / 914 / 934 / 935 / 940 / 951、AC-209-001〜002 / AC-912-003〜005 / AC-914-004〜005 / AC-934-001 / AC-935-001 / AC-951-001、TC-F-209-01〜02、TC-NF-912-02〜04 / TC-NF-914-03〜04 / TC-NF-934-01 / TC-NF-935-01 / TC-NF-940-01〜04 / TC-NF-951-01 | Provider交換Port、Google自動Retryなし、結果不明非再送、共通障害503、安全な固定error、token非反射・個人情報最小化、24時間削除優先。 |
+
+#1221の[共通登録確定部分証拠](../../tests/README.md#1221-googlemagic共通の登録確定部分証拠)は§10.7〜8の最新本人解決、登録許可、単一Commitと失敗分類を扱う。
 
 #1219の[Google最終consume部分証拠](../../tests/README.md#1219-google最終consume部分証拠)は§10.5・§10.7〜8のbinding、Session / proofの排他発行、確定失敗終端と結果不明の分類を対象とする。
 
@@ -472,7 +478,7 @@ Logoutでは有効SessionとCSRFを確認し、Primary batchのD1時刻で当該
 
 ### 10.10 Handoff・未検証事項
 
-D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行・消費と共通登録確定は後続実装とする。Googleの非公開実装は#1203のstart / claim、#1217のProvider検証・失敗終端、#1219の最終consumeと確定失敗終端まで。途中終了・消去不能・消去結果不明の期限CleanupはD1 §9.3を参照する。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
+D1 §9.1 / §9.3のpre-auth・Invitationの保存面は#1191の`0014`で追加し、Google flow・Magic Link Challengeの保存面は#1193の`0015`、Registration proof・Rate Limitの保存面は#1195の`0016`で追加する。#1197ではD1 §8.2と本書§10.2〜3・§10.5〜6の共通プリミティブを実装し、既存Sessionのhash・形式検査・CSRF導出で共用する。#1199でpre-authのCookie発行・HTTP CSRF分岐と匿名unsafeの検証を隔離実装する。#1201で送信元予約と送信先予約のbatch部品を隔離実装する（D1 §9.2）。信頼する送信元の取得・環境設定の接続、招待発行・再発行、mode provisioning、Magic preview、Registration GETおよび公開登録の接続は後続実装とする。#1221の招待消費と共通登録確定は非公開Portまで。Googleの非公開実装は#1203のstart / claim、#1217のProvider検証・失敗終端、#1219の最終consumeと確定失敗終端まで。途中終了・消去不能・消去結果不明の期限CleanupはD1 §9.3を参照する。匿名CommandのHTTP接続前に、Session併送の各状態・拒否順・競合時のbatch内再assertを人間判断で確定する。#1199の暫定検証をその判断に代用しない。
 
 #841はD1 §8のProduction migration、#842は本HTTP契約と#841のD1正本へのProduction StudentAccessGuard接続を担当する。§9のProvider flow保存契約のmigration／実装も、有効化する認証flowに先行して揃える（§8だけでProvider flow完成としない）。#843は削除Command全体、#844はAdmin認証詳細を担当する。実装担当が本契約のpure部分・isolated fixtureを始めるための追加Product判断はない。
 
