@@ -8,6 +8,7 @@ participant "Google OIDC Adapter" as OIDC
 participant "Google OIDC Provider" as Google
 participant "Turnstile Adapter" as Bot
 participant "Magic Mail Adapter" as Mail
+participant "Magic Preview Application" as Preview
 database "Main D1 / Auth Transaction Port" as D1
 
 UI -> HTTP: GET /api/auth/student/csrf (same-origin)
@@ -107,9 +108,24 @@ else Magic Link
     App -> Mail: Post-response best-effort send; memory-only token
     Mail --> Student: /student/login/magic#token=...
   end
-  Student -> UI: Open link; remove fragment; preview and explicitly confirm
+  Student -> UI: Open link and remove fragment
+  UI -> HTTP: POST magic/preview {token} + current Browser pre-auth CSRF
+  HTTP -> Preview: Current verified pre-auth context and Magic bearer
+  Preview -> D1: Single Primary SELECT: current pre-auth + Challenge at D1 time
+  D1 --> Preview: Valid delivery address or safe failure classification
+  note over Preview,D1
+    Isolated #1223 covers the read for both purposes.
+    The requesting Browser is independent. Preview makes no writes.
+    HTTP and UI connections remain future work.
+  end note
+  Preview --> HTTP: Confirmation email only or safe failure
+  break Preview failed
+    HTTP --> UI: Safe error
+  end
+  HTTP --> UI: 200 {email}
+  Student -> UI: Confirm explicitly
   UI -> HTTP: POST magic/consume {token} + current Browser pre-auth CSRF
-  HTTP -> App: Validate current Browser, token format and purpose
+  HTTP -> App: Validate current Browser and bearer for fresh consume assertions
 end
 
 note over App,D1
